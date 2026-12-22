@@ -1,0 +1,28 @@
+## @file
+#  UEFI diagnostics adapted from samsung-goya/edk2-goyawifi's GoyaWifiDiag.
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = GoyaveDiagnostics
+  FILE_GUID                      = 59cb3b05-ba12-4e3a-8f99-49f87e98d5e1
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = GoyaveDiagnosticsMain
+
+[Sources]
+  GoyaveDiagnostics.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  MemoryAllocationLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+
+[Protocols]
+  gEfiBlockIoProtocolGuid
+  gEfiGraphicsOutputProtocolGuid

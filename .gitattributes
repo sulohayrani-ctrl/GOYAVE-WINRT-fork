@@ -1,0 +1,5 @@
+* text=auto
+# Keep imported platform sources and license notices in their original line endings.
+/SC8830Pkg/** -text
+/SC8830Pkg/Application/** text eol=lf
+/LICENSES/** -text
