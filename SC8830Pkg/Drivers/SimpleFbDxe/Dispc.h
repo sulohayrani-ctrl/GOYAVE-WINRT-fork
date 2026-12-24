@@ -8,6 +8,9 @@ typedef struct {
   UINT32 LayerControl;
   UINT32 LayerAlpha;
   UINT32 InitialShadow;
+  UINT32 AttemptShadow;
+  UINT32 AttemptControl;
+  UINT32 AttemptInterrupt;
   GOYAVE_BGRX_RESULT Result;
 } GOYAVE_DISPC_STATE;
 

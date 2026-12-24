@@ -91,7 +91,13 @@ Setup now opens first. Choose **Boot Manager**. Move with Volume +/− and selec
 <!-- coderabbit-ai-generated-section:v1:6225d847264a9404c0c473baa21156310cd893fcb83e61d73658409963a5dc6f -->
 
 - **Color bars** shows red, green, blue and white from left to right. Tap or press a key to go back.
-- **Touch tracker** displays coordinates and draws a trail for each contact. Home or Escape exits. The MMS449 reads banked MIP packets, independently of the legacy MELFAS decoder.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b432938da33e1ac7fe33cc4527ee608199d7fa371d79f97f958172b144d104eb -->
+
+- **Touch tracker** displays coordinates and draws a trail for each contact. Home or Escape exits. The MMS449 reads banked MIP packets, independently of the legacy MELFAS decoder. On the confirmed SM-T116 1 GiB MMS449 variant, `MMS449_POWER=TRUE` enables a test-only power retry. It checks the SC2723 chip ID and powers the DT's vddsim2 rail at the vendor's 3.3 V setting only if it was off. It leaves an already powered rail alone and restores prior settings on failure or at OS handoff. **Display and ACPI** reports the probe, power and driver statuses.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - **Display and ACPI** shows the current framebuffer, the bootloader's programmed and shadow addresses, the reason for any 32-bit fallback, and the GTDT and ARM counter status. The MELFAS DT's 24-bit panel bus is separate from framebuffer format. A working counter is required before firmware advertises GTDT.
 - **Timer and storage** shows firmware timer events and disks. The firmware's Spreadtrum timer test does not prove Windows has a usable ARM timer.
 

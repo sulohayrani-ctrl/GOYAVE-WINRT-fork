@@ -20,6 +20,7 @@
 #include "DiagMenu.h"
 #include <Library/HobLib.h>
 #include <Guid/GoyaveFramebufferHandoff.h>
+#include <Guid/GoyaveTouchHandoff.h>
 
 STATIC
 VOID
@@ -233,6 +234,10 @@ ShowDisplay (
         Print (L"Stock scanout: programmed 0x%08x, shadow 0x%08x\n",
                Display->ProgrammedBase, Display->ShadowBase);
       }
+      if (Display->BgrxResult >= GoyaveBgrxTimeout) {
+        Print (L"32-bit trial: shadow 0x%08x, layer 0x%08x, IRQ 0x%08x\n",
+               Display->TrialShadow, Display->TrialLayer, Display->TrialIrq);
+      }
     }
   }
 }
@@ -272,6 +277,13 @@ GoyaveDiagnosticsMain (
       case 2:
         ShowDisplay (Gop);
         ShowAcpi ();
+        EFI_HOB_GUID_TYPE *TouchHob = GetFirstGuidHob (&gGoyaveTouchHandoffGuid);
+        if (TouchHob != NULL && GET_GUID_HOB_DATA_SIZE (TouchHob) >= sizeof (GOYAVE_TOUCH_HANDOFF)) {
+          CONST GOYAVE_TOUCH_HANDOFF *Touch = GET_GUID_HOB_DATA (TouchHob);
+          Print (L"Touch: driver %r / MIP %r / power %r%s\n",
+                 Touch->DriverStatus, Touch->ProbeStatus, Touch->PowerStatus,
+                 Touch->Mip ? L" (MMS449 detected)" : L"");
+        }
         Print (L"\nTap or press a key to return.\n");
         WaitDiagnosticInput ();
         break;

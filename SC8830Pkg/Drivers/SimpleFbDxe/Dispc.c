@@ -14,6 +14,7 @@
 #define OSD_SIZE            (DISPC_BASE + 0x48)
 #define OSD_PITCH           (DISPC_BASE + 0x4c)
 #define OSD_ALPHA           (DISPC_BASE + 0x54)
+#define INT_RAW             (DISPC_BASE + 0x7c)
 #define DPI_CTRL            (DISPC_BASE + 0x80)
 #define SHADOW_OSD_CTRL     (DISPC_BASE + 0xe0)
 #define SHADOW_OSD_BASE     (DISPC_BASE + 0xe4)
@@ -39,11 +40,13 @@ ApplyMode (
 {
   MmioWrite32 (OSD_BASE_ADDR, Base);
   MmioWrite32 (OSD_CTRL, Control);
+  // Re-arm the request if the bootloader left the update bit set.
+  MmioWrite32 (DPI_CTRL, MmioRead32 (DPI_CTRL) & ~DPI_UPDATE);
   MmioOr32 (DPI_CTRL, DPI_UPDATE);
 
   // Require the active (shadow) registers to change, not just the
   // programmed values. Leave interrupts and panel timing alone.
-  for (UINTN Retry = 0; Retry < 500; Retry++) {
+  for (UINTN Retry = 0; Retry < 5000; Retry++) {
     if ((MmioRead32 (SHADOW_OSD_BASE) == Base) &&
         ((MmioRead32 (SHADOW_OSD_CTRL) & OSD_MODE_MASK) == (Control & OSD_MODE_MASK))) {
       return TRUE;
@@ -150,8 +153,12 @@ DispcEnableBgrx (
   // Windows owns the reserved byte. Set opaque block alpha explicitly
   // instead of interpreting that byte as per-pixel opacity.
   MmioWrite32 (OSD_ALPHA, 0xff);
-  if (ApplyMode ((Stock->LayerControl & ~OSD_MODE_MASK) | OSD_ABGR8888 |
-                 OSD_REVERSE_BYTES | OSD_BLOCK_ALPHA, BgrxBase)) {
+  BOOLEAN Latched = ApplyMode ((Stock->LayerControl & ~OSD_MODE_MASK) | OSD_ABGR8888 |
+                                OSD_REVERSE_BYTES | OSD_BLOCK_ALPHA, BgrxBase);
+  Stock->AttemptShadow = MmioRead32 (SHADOW_OSD_BASE);
+  Stock->AttemptControl = MmioRead32 (SHADOW_OSD_CTRL);
+  Stock->AttemptInterrupt = MmioRead32 (INT_RAW);
+  if (Latched) {
     Stock->Result = GoyaveBgrxActive;
     return EFI_SUCCESS;
   }

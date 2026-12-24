@@ -8,6 +8,7 @@
 
 #include <PiPei.h>
 #include <Guid/GoyaveFramebufferHandoff.h>
+#include <Guid/GoyaveTouchHandoff.h>
 
 #include <Library/PrePiLib.h>
 #include <Library/PrePiHobListPointerLib.h>
@@ -44,6 +45,8 @@ CEntryPoint (
   BuildStackHob (StackBase, StackSize);
   GOYAVE_FRAMEBUFFER_HANDOFF Display = { 0 };
   BuildGuidDataHob (&gGoyaveFramebufferHandoffGuid, &Display, sizeof (Display));
+  GOYAVE_TOUCH_HANDOFF Touch = { EFI_NOT_STARTED, EFI_NOT_STARTED, EFI_NOT_STARTED, FALSE };
+  BuildGuidDataHob (&gGoyaveTouchHandoffGuid, &Touch, sizeof (Touch));
 
   DEBUG ((DEBUG_INFO, "PrePi: configuring MMU\n"));
   Status = MemoryPeim ();

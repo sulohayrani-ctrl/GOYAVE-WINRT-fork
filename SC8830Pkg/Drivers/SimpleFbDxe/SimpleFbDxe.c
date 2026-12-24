@@ -249,7 +249,7 @@ SimpleFbDxeInitialize (
   GOYAVE_FRAMEBUFFER_HANDOFF *Display = NULL;
   BOOLEAN Bgrx = FALSE;
 #ifdef GOYAVE_EXPERIMENTAL_BGRX
-  GOYAVE_DISPC_STATE Stock;
+  GOYAVE_DISPC_STATE Stock = { 0 };
   UINT32 BgrxBase;
 #endif
 
@@ -274,6 +274,9 @@ SimpleFbDxeInitialize (
       DisplaySetMode (&mDisplay, 0);
       Status = DispcEnableBgrx (Base, BgrxBase, Width, Height, &Stock);
       Display->BgrxResult = (UINT8)Stock.Result;
+      Display->TrialShadow = Stock.AttemptShadow;
+      Display->TrialLayer = Stock.AttemptControl;
+      Display->TrialIrq = Stock.AttemptInterrupt;
       if (!EFI_ERROR (Status)) {
         Bgrx = TRUE;
         Display->Bgrx = TRUE;

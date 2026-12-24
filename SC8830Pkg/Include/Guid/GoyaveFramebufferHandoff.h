@@ -21,6 +21,9 @@ typedef struct {
   UINT32 ActiveBase;
   UINT32 ProgrammedBase;
   UINT32 ShadowBase;
+  UINT32 TrialShadow;
+  UINT32 TrialLayer;
+  UINT32 TrialIrq;
 } GOYAVE_FRAMEBUFFER_HANDOFF;
 
 // Separate scanout inside the first DT display reservation. Preserve the

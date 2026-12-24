@@ -12,6 +12,8 @@
   GoyaveTouchDxe.c
   TouchReport.c
   TouchReport.h
+  TouchPower.c
+  TouchPower.h
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -19,6 +21,7 @@
 
 [LibraryClasses]
   DebugLib
+  HobLib
   IoLib
   TimerLib
   UefiBootServicesTableLib
@@ -34,6 +37,7 @@
 
 [Guids]
   gEfiEventExitBootServicesGuid
+  gGoyaveTouchHandoffGuid
 
 [Depex]
   gSprdGpioProtocolGuid AND gEfiTimerArchProtocolGuid

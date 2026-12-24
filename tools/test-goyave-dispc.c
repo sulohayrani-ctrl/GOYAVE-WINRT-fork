@@ -29,9 +29,10 @@ UINT32 EFIAPI MmioWrite32 (UINTN Address, UINT32 Value) {
 }
 
 UINT32 EFIAPI MmioOr32 (UINTN Address, UINT32 Bits) {
-  UINT32 Value = MmioWrite32 (Address, MmioRead32 (Address) | Bits);
+  UINT32 Old = MmioRead32 (Address);
+  UINT32 Value = MmioWrite32 (Address, Old | Bits);
   assert (Address == BASE + 0x80);
-  if (!NoShadow && (!RejectBgrx || Registers[0x44 / 4] == STOCK)) {
+  if ((Old & BIT5) == 0 && !NoShadow && (!RejectBgrx || Registers[0x44 / 4] == STOCK)) {
     Registers[0xe4 / 4] = Registers[0x44 / 4];
     Registers[0xe0 / 4] = Registers[0x40 / 4];
   }
@@ -78,6 +79,7 @@ int main (void) {
   assert (Writes == 0 && Previous.Result == GoyaveBgrxGeometry);
 
   StartStock ();
+  Registers[0x80 / 4] = BIT5; // Stale update request left by the bootloader.
   Registers[0x40 / 4] &= ~BIT2; // Bootloader chose per-pixel alpha.
   assert (DispcEnableBgrx (STOCK, BGRX, 1024, 600, &Previous) == EFI_SUCCESS);
   assert (Previous.Result == GoyaveBgrxActive && Registers[0x54 / 4] == 0xff);
@@ -91,7 +93,7 @@ int main (void) {
   RejectBgrx = TRUE;
   assert (DispcEnableBgrx (STOCK, BGRX, 1024, 600, &Previous) == EFI_TIMEOUT);
   assert (Previous.Result == GoyaveBgrxTimeout && Registers[0x54 / 4] == 0x77);
-  assert (Delays == 500 && Registers[0x44 / 4] == STOCK && Registers[0xe4 / 4] == STOCK);
+  assert (Delays == 5000 && Registers[0x44 / 4] == STOCK && Registers[0xe4 / 4] == STOCK);
   assert (Registers[0] == (BIT16 | BIT4 | BIT0));
   StartStock ();
   NoShadow = TRUE;

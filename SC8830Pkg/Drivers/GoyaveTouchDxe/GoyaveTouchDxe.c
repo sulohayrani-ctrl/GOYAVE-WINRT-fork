@@ -3,7 +3,10 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
+#include <PiDxe.h>
 #include <Uefi.h>
+#include <Guid/GoyaveTouchHandoff.h>
+#include <Library/HobLib.h>
 #include <Guid/EventGroup.h>
 #include <Library/DebugLib.h>
 #include <Library/IoLib.h>
@@ -17,6 +20,7 @@
 
 #include "../SprdI2CDxe/I2C.h"
 #include "TouchReport.h"
+#include "TouchPower.h"
 
 #define I2C1_BASE     0x70600000U
 #define TOUCH_IRQ_PIN 82U
@@ -29,6 +33,7 @@ STATIC SPRD_GPIO                   *mGpio;
 STATIC UINT8                       mAddress;
 STATIC UINT8                       mMelfasId;
 STATIC BOOLEAN                     mMms449;
+STATIC EFI_STATUS                  mMipProbeStatus;
 STATIC UINTN                       mBtMode;
 STATIC EFI_EVENT                   mPollEvent;
 STATIC TOUCH_POINT                 mStart;
@@ -457,6 +462,9 @@ STATIC UINT32 mI2cClock;
 STATIC UINT32 mI2cControl;
 STATIC UINT32 mI2cDivider0;
 STATIC UINT32 mI2cDivider1;
+#ifdef GOYAVE_MMS449_POWER
+STATIC GOYAVE_TOUCH_POWER mPower;
+#endif
 
 STATIC VOID EFIAPI
 RestoreTouchBus (
@@ -471,6 +479,13 @@ RestoreTouchBus (
   if ((mI2cClock & GEN0_I2C1_EN) == 0) {
     MmioAnd32 (GR_GEN0, ~GEN0_I2C1_EN);
   }
+#ifdef GOYAVE_MMS449_POWER
+  // This callback already runs at TPL_NOTIFY at ExitBootServices.
+  // On the failed initialization path the caller rolls it back first.
+  if (Event != NULL) {
+    RestoreMms449Rail (&mPower);
+  }
+#endif
 }
 
 STATIC BOOLEAN
@@ -478,7 +493,8 @@ ProbeMelfas (VOID)
 {
   UINT8 Geometry[7];
   UINT8 Version[2];
-  if (!EFI_ERROR (TouchTransfer (MMS_ADDR, MIP_RESOLUTION, Geometry, sizeof (Geometry)))) {
+  mMipProbeStatus = TouchTransfer (MMS_ADDR, MIP_RESOLUTION, Geometry, sizeof (Geometry));
+  if (!EFI_ERROR (mMipProbeStatus)) {
     UINT16 Width = Geometry[0] | (Geometry[1] << 8);
     UINT16 Height = Geometry[2] | (Geometry[3] << 8);
     if ((Width == TOUCH_MAX_X || Width == TOUCH_MAX_X + 1) &&
@@ -487,6 +503,7 @@ ProbeMelfas (VOID)
       mMms449 = TRUE;
       return TRUE;
     }
+    mMipProbeStatus = EFI_UNSUPPORTED;
   }
   return !EFI_ERROR (TouchTransfer (MMS_ADDR, 0xe1, Version, sizeof (Version))) &&
          ((Version[0] | Version[1]) != 0) && ((Version[0] & Version[1]) != 0xff);
@@ -502,9 +519,15 @@ GoyaveTouchInitialize (
   EFI_HANDLE  Handle;
   UINT8       Data[2];
   EFI_EVENT   ExitEvent = NULL;
+  EFI_HOB_GUID_TYPE *Hob = GetFirstGuidHob (&gGoyaveTouchHandoffGuid);
+  GOYAVE_TOUCH_HANDOFF *Touch = (Hob != NULL && GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (*Touch)) ?
+                                GET_GUID_HOB_DATA (Hob) : NULL;
 
   Status = gBS->LocateProtocol (&gSprdGpioProtocolGuid, NULL, (VOID **)&mGpio);
   if (EFI_ERROR (Status)) {
+    if (Touch != NULL) {
+      Touch->DriverStatus = Status;
+    }
     return Status;
   }
 
@@ -522,19 +545,49 @@ GoyaveTouchInitialize (
 #ifdef GOYAVE_SM_T116_1GB
   if (ProbeMelfas ()) {
     mAddress = MMS_ADDR;
-  } else
+  }
 #endif
-  if (!EFI_ERROR (TouchTransfer (BT532_ADDR, 0x12, Data, 2)) &&
+#ifdef GOYAVE_MMS449_POWER
+  if (mAddress == 0) {
+    EFI_TPL OldTpl = gBS->RaiseTPL (TPL_NOTIFY);
+    Status = EnableMms449Rail (&mPower);
+    gBS->RestoreTPL (OldTpl);
+    if (Touch != NULL) {
+      Touch->PowerStatus = Status;
+    }
+    if (!EFI_ERROR (Status) || Status == EFI_ALREADY_STARTED) {
+      MicroSecondDelay (50000);
+      if (ProbeMelfas () && mMms449) {
+        mAddress = MMS_ADDR;
+      }
+    }
+    if (mAddress == 0 && mPower.Changed) {
+      OldTpl = gBS->RaiseTPL (TPL_NOTIFY);
+      BOOLEAN Restored = RestoreMms449Rail (&mPower);
+      gBS->RestoreTPL (OldTpl);
+      if (!Restored && Touch != NULL) {
+        Touch->PowerStatus = EFI_DEVICE_ERROR;
+      }
+    }
+  }
+#endif
+  if (mAddress == 0 && !EFI_ERROR (TouchTransfer (BT532_ADDR, 0x12, Data, 2)) &&
       ((Data[0] | Data[1]) != 0) && ((Data[0] & Data[1]) != 0xff) &&
       !EFI_ERROR (TouchTransfer (BT532_ADDR, 0x10, Data, 2)) &&
       (Data[1] == 0) && ((Data[0] == 0) || (Data[0] == 2))) {
     mAddress = BT532_ADDR;
     mBtMode = Data[0];
+  }
 #ifndef GOYAVE_SM_T116_1GB
-  } else if (ProbeMelfas ()) {
+  if (mAddress == 0 && ProbeMelfas ()) {
     mAddress = MMS_ADDR;
+  }
 #endif
-  } else {
+  if (Touch != NULL && mAddress != BT532_ADDR) {
+    Touch->ProbeStatus = mMipProbeStatus;
+    Touch->Mip = mMms449;
+  }
+  if (mAddress == 0) {
     DEBUG ((DEBUG_WARN, "Goyave touch: no initialized panel at the board's I2C addresses\n"));
     Status = EFI_NOT_FOUND;
     goto RestoreBus;
@@ -571,6 +624,9 @@ GoyaveTouchInitialize (
   }
   if (!EFI_ERROR (Status)) {
     DEBUG ((DEBUG_INFO, "Goyave touch: ready at I2C address 0x%x\n", mAddress));
+    if (Touch != NULL) {
+      Touch->DriverStatus = EFI_SUCCESS;
+    }
     return EFI_SUCCESS;
   }
 
@@ -588,6 +644,19 @@ GoyaveTouchInitialize (
   }
 
 RestoreBus:
+#ifdef GOYAVE_MMS449_POWER
+  if (mPower.Changed) {
+    EFI_TPL OldTpl = gBS->RaiseTPL (TPL_NOTIFY);
+    BOOLEAN Restored = RestoreMms449Rail (&mPower);
+    gBS->RestoreTPL (OldTpl);
+    if (!Restored && Touch != NULL) {
+      Touch->PowerStatus = EFI_DEVICE_ERROR;
+    }
+  }
+#endif
+  if (Touch != NULL) {
+    Touch->DriverStatus = Status;
+  }
   RestoreTouchBus (NULL, NULL);
   return Status;
 }

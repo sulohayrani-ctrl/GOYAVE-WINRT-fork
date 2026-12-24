@@ -16,6 +16,7 @@
   DEFINE DXE_QUIET               = FALSE
   DEFINE SM_T116_1GB             = FALSE
   DEFINE EXPERIMENTAL_BGRX       = FALSE
+  DEFINE MMS449_POWER            = FALSE
 
 !include SC8830Pkg/SC8830Pkg.dsc
 

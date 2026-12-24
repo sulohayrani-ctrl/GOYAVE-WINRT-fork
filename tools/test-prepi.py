@@ -92,6 +92,10 @@ def main():
         assert (dram_base, dram_size) == (0x80000000, 0x40000000)
         touch = "/i2c@f536c000/mms_ts@48"
         assert prop(touch, "reg") == ["48"]
+        regulator = "/regulators/vddsim2"
+        assert [int(n, 16) for n in prop(regulator, "reg")] == [0x40038814, 8, 0x4003882C, 0xff00, 0, 0]
+        assert int(prop(regulator, "regulator-min-microvolt")[0], 16) == 1200000
+        assert int(prop(regulator, "regulator-step-microvolt")[0], 16) == 10000
         panel = "/panel/gen-panel/gen-panel-vx5b3d-WSVGA-video"
         assert [int(prop(panel, name)[0], 16) for name in (
             "gen-panel-xres", "gen-panel-yres", "gen-panel-bus-width",
