@@ -13,6 +13,8 @@
 #include "Library/FrameBufferBltLib.h"
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/HobLib.h>
+#include <Guid/GoyaveFramebufferHandoff.h>
+#include "Dispc.h"
 
 #define FB_BITS_PER_PIXEL  16
 #define FB_BYTES_PER_PIXEL (FB_BITS_PER_PIXEL / 8)
@@ -47,8 +49,9 @@ DISPLAY_DEVICE_PATH mDisplayDevicePath =
 
 /// DeclaresSimpleFbDxe/SimpleFbDxe.c
 
-STATIC FRAME_BUFFER_CONFIGURE        *mFrameBufferBltLibConfigure;
-STATIC UINTN                         mFrameBufferBltLibConfigureSize;
+STATIC FRAME_BUFFER_CONFIGURE                      *mFrameBufferBltLibConfigure;
+STATIC EFI_GRAPHICS_OUTPUT_MODE_INFORMATION         mDisplayInfo;
+STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE            mDisplayMode;
 
 STATIC
 EFI_STATUS
@@ -91,7 +94,7 @@ STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL mDisplay = {
   DisplayQueryMode,
   DisplaySetMode,
   DisplayBlt,
-  NULL
+  &mDisplayMode
 };
 
 STATIC
@@ -173,12 +176,13 @@ DisplayBlt
              );
   if (!RETURN_ERROR (Status) && (BltOperation != EfiBltVideoToBltBuffer)) {
     UINTN Stride = This->Mode->Info->PixelsPerScanLine;
-    UINT16 *Row = (UINT16 *)(UINTN)This->Mode->FrameBufferBase + DestinationY * Stride + DestinationX;
+    UINTN PixelBytes = (This->Mode->Info->PixelFormat == PixelBitMask) ? 2 : 4;
+    UINT8 *Row = (UINT8 *)(UINTN)This->Mode->FrameBufferBase + (DestinationY * Stride + DestinationX) * PixelBytes;
     if (Width == Stride) {
-      WriteBackDataCacheRange (Row, Width * Height * sizeof (*Row));
+      WriteBackDataCacheRange (Row, Width * Height * PixelBytes);
     } else {
       for (UINTN Y = 0; Y < Height; Y++) {
-        WriteBackDataCacheRange (Row + Y * Stride, Width * sizeof (*Row));
+        WriteBackDataCacheRange (Row + Y * Stride * PixelBytes, Width * PixelBytes);
       }
     }
   }
@@ -187,123 +191,123 @@ DisplayBlt
   return RETURN_ERROR (Status) ? EFI_INVALID_PARAMETER : EFI_SUCCESS;
 }
 
+STATIC
+EFI_STATUS
+ConfigureDisplay (
+  IN UINT32  Base,
+  IN UINT32  Width,
+  IN UINT32  Height,
+  IN BOOLEAN Bgrx
+  )
+{
+  RETURN_STATUS Status;
+  UINTN Size = 0;
+
+  mDisplayInfo.HorizontalResolution = Width;
+  mDisplayInfo.VerticalResolution = Height;
+  mDisplayInfo.PixelsPerScanLine = Width;
+  mDisplayInfo.PixelFormat = Bgrx ? PixelBlueGreenRedReserved8BitPerColor : PixelBitMask;
+  mDisplayInfo.PixelInformation.RedMask = Bgrx ? 0 : 0xf800;
+  mDisplayInfo.PixelInformation.GreenMask = Bgrx ? 0 : 0x07e0;
+  mDisplayInfo.PixelInformation.BlueMask = Bgrx ? 0 : 0x001f;
+
+  mDisplayMode.MaxMode = 1;
+  mDisplayMode.Info = &mDisplayInfo;
+  mDisplayMode.SizeOfInfo = sizeof (mDisplayInfo);
+  mDisplayMode.FrameBufferBase = Base;
+  mDisplayMode.FrameBufferSize = (UINTN)Width * Height * (Bgrx ? 4 : FB_BYTES_PER_PIXEL);
+
+  Status = FrameBufferBltConfigure ((VOID *)(UINTN)Base, &mDisplayInfo, NULL, &Size);
+  if (Status != RETURN_BUFFER_TOO_SMALL) {
+    return Status;
+  }
+  mFrameBufferBltLibConfigure = AllocatePool (Size);
+  if (mFrameBufferBltLibConfigure == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+  Status = FrameBufferBltConfigure ((VOID *)(UINTN)Base, &mDisplayInfo, mFrameBufferBltLibConfigure, &Size);
+  if (RETURN_ERROR (Status)) {
+    FreePool (mFrameBufferBltLibConfigure);
+    mFrameBufferBltLibConfigure = NULL;
+  }
+  return Status;
+}
+
 EFI_STATUS
 EFIAPI
-SimpleFbDxeInitialize
-(
-    IN EFI_HANDLE         ImageHandle,
-    IN EFI_SYSTEM_TABLE   *SystemTable
-)
+SimpleFbDxeInitialize (
+  IN EFI_HANDLE        ImageHandle,
+  IN EFI_SYSTEM_TABLE  *SystemTable
+  )
 {
+  EFI_STATUS Status;
+  EFI_HANDLE Handle = NULL;
+  UINT32 Base = FixedPcdGet32 (PcdMipiFrameBufferAddress);
+  UINT32 Width = FixedPcdGet32 (PcdMipiFrameBufferWidth);
+  UINT32 Height = FixedPcdGet32 (PcdMipiFrameBufferHeight);
+  EFI_HOB_GUID_TYPE *Hob;
+  GOYAVE_FRAMEBUFFER_HANDOFF *Display = NULL;
+  BOOLEAN Bgrx = FALSE;
+#ifdef GOYAVE_EXPERIMENTAL_BGRX
+  GOYAVE_DISPC_STATE Stock;
+#endif
 
-    EFI_STATUS          Status                  = EFI_SUCCESS;
-    EFI_HANDLE          hUEFIDisplayHandle      = NULL;
+  if ((Base == 0) || (Width == 0) || (Height == 0) ||
+      (FixedPcdGet32 (PcdMipiFrameBufferPixelBpp) != FB_BITS_PER_PIXEL)) {
+    return EFI_DEVICE_ERROR;
+  }
+  Hob = GetFirstGuidHob (&gGoyaveFramebufferHandoffGuid);
+  if ((Hob != NULL) && (GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (*Display))) {
+    Display = GET_GUID_HOB_DATA (Hob);
+  }
 
-    /* Retrieve simple frame buffer from pre-SEC bootloader */
-    DEBUG((EFI_D_ERROR, "SimpleFbDxe: Retrieve MIPI FrameBuffer parameters from PCD\n"));
-    UINT32              MipiFrameBufferAddr     = FixedPcdGet32(PcdMipiFrameBufferAddress);
-    UINT32              MipiFrameBufferWidth    = FixedPcdGet32(PcdMipiFrameBufferWidth);
-    UINT32              MipiFrameBufferHeight   = FixedPcdGet32(PcdMipiFrameBufferHeight);
-
-    /* Sanity check */
-    if (MipiFrameBufferAddr == 0 || MipiFrameBufferWidth == 0 || MipiFrameBufferHeight == 0 ||
-        FixedPcdGet32 (PcdMipiFrameBufferPixelBpp) != FB_BITS_PER_PIXEL)
-    {
-        DEBUG((EFI_D_ERROR, "SimpleFbDxe: Invalid FrameBuffer parameters\n"));
-        return EFI_DEVICE_ERROR;
-    }
-
-    /* Prepare struct */
-    if (mDisplay.Mode == NULL)
-    {
-        Status = gBS->AllocatePool(
-            EfiBootServicesData,
-            sizeof(EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE),
-            (VOID **) &mDisplay.Mode
-        );
-
-        ASSERT_EFI_ERROR(Status);
-        if (EFI_ERROR(Status)) return Status;
-
-        ZeroMem(mDisplay.Mode, sizeof(EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE));
-    }
-    
-    if (mDisplay.Mode->Info == NULL)
-    {
-        Status = gBS->AllocatePool(
-            EfiBootServicesData,
-            sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION),
-            (VOID **) &mDisplay.Mode->Info
-        );
-
-        ASSERT_EFI_ERROR(Status);
-        if (EFI_ERROR(Status)) return Status;
-
-        ZeroMem(mDisplay.Mode->Info, sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION));
-    }
-
-    /* Set information */
-    mDisplay.Mode->MaxMode = 1;
-    mDisplay.Mode->Mode = 0;
-    mDisplay.Mode->Info->Version = 0;
-
-    mDisplay.Mode->Info->HorizontalResolution = MipiFrameBufferWidth;
-    mDisplay.Mode->Info->VerticalResolution = MipiFrameBufferHeight;
-
-    /* Goyave scans out a 16-bit RGB565 framebuffer. */
-    UINT32 LineLength = MipiFrameBufferWidth * FB_BYTES_PER_PIXEL;
-    UINT32 FrameBufferSize = LineLength * MipiFrameBufferHeight;
-    EFI_PHYSICAL_ADDRESS FrameBufferAddress = MipiFrameBufferAddr;
-
-    mDisplay.Mode->Info->PixelsPerScanLine = MipiFrameBufferWidth;
-    mDisplay.Mode->Info->PixelFormat = PixelBitMask;
-    mDisplay.Mode->Info->PixelInformation.RedMask = 0xf800;
-    mDisplay.Mode->Info->PixelInformation.GreenMask = 0x07e0;
-    mDisplay.Mode->Info->PixelInformation.BlueMask = 0x001f;
-    mDisplay.Mode->SizeOfInfo = sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION);
-    mDisplay.Mode->FrameBufferBase = FrameBufferAddress;
-    mDisplay.Mode->FrameBufferSize = FrameBufferSize;
-
-    //
-    // Create the FrameBufferBltLib configuration.
-    //
-    Status = FrameBufferBltConfigure (
-                     (VOID *) (UINTN) mDisplay.Mode->FrameBufferBase,
-                     mDisplay.Mode->Info,
-                     mFrameBufferBltLibConfigure,
-                     &mFrameBufferBltLibConfigureSize
-                     );
-    if (Status == RETURN_BUFFER_TOO_SMALL) {
-      mFrameBufferBltLibConfigure = AllocatePool (mFrameBufferBltLibConfigureSize);
-      if (mFrameBufferBltLibConfigure != NULL) {
-        Status = FrameBufferBltConfigure (
-                         (VOID *) (UINTN) mDisplay.Mode->FrameBufferBase,
-                         mDisplay.Mode->Info,
-                         mFrameBufferBltLibConfigure,
-                         &mFrameBufferBltLibConfigureSize
-                         );
+#ifdef GOYAVE_EXPERIMENTAL_BGRX
+  if ((Display != NULL) && (Base == 0x9eef4000U) && (Width == 1024) && (Height == 600) &&
+      (Width * Height * 4 <= GOYAVE_DISPLAY_RESERVE_SIZE - GOYAVE_BGRX_OFFSET)) {
+    Status = ConfigureDisplay (Base + GOYAVE_BGRX_OFFSET, Width, Height, TRUE);
+    if (!EFI_ERROR (Status)) {
+      DisplaySetMode (&mDisplay, 0);
+      Status = DispcEnableBgrx (Base, Base + GOYAVE_BGRX_OFFSET, Width, Height, &Stock);
+      if (!EFI_ERROR (Status)) {
+        Bgrx = TRUE;
+        Display->Bgrx = TRUE;
+      } else {
+        FreePool (mFrameBufferBltLibConfigure);
+        mFrameBufferBltLibConfigure = NULL;
+        if (Status == EFI_DEVICE_ERROR) {
+          // Neither layout was confirmed by the active registers.
+          return Status;
+        }
       }
     }
-    if (RETURN_ERROR (Status)) {
-        return (mFrameBufferBltLibConfigure == NULL) ? EFI_OUT_OF_RESOURCES : Status;
-    }
-    // Leave the boot trace visible until the graphics console sets its mode.
- 
-    /* Register handle */
-    Status = gBS->InstallMultipleProtocolInterfaces(
-        &hUEFIDisplayHandle,
-        &gEfiDevicePathProtocolGuid,
-        &mDisplayDevicePath,
-        &gEfiGraphicsOutputProtocolGuid,
-        &mDisplay,
-        NULL);
+  }
+#endif
 
-    if (!EFI_ERROR (Status)) {
-        EFI_HOB_GUID_TYPE *Hob = GetFirstGuidHob (&gGoyaveFramebufferHandoffGuid);
-        if (Hob != NULL && GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (BOOLEAN)) {
-            *(BOOLEAN *)GET_GUID_HOB_DATA (Hob) = TRUE;
-        }
+  if (!Bgrx) {
+    Status = ConfigureDisplay (Base, Width, Height, FALSE);
+    if (EFI_ERROR (Status)) {
+      return Status;
     }
-    return Status;
-
+  }
+  if (Display != NULL) {
+    Display->GraphicsOwnsDisplay = TRUE;
+  }
+  Status = gBS->InstallMultipleProtocolInterfaces (
+                  &Handle, &gEfiDevicePathProtocolGuid, &mDisplayDevicePath,
+                  &gEfiGraphicsOutputProtocolGuid, &mDisplay, NULL
+                  );
+  if (EFI_ERROR (Status)) {
+#ifdef GOYAVE_EXPERIMENTAL_BGRX
+    if (Bgrx && !DispcRestoreRgb565 (Base, &Stock)) {
+      Status = EFI_DEVICE_ERROR;
+    } else
+#endif
+    if (Display != NULL) {
+      Display->GraphicsOwnsDisplay = FALSE;
+      Display->Bgrx = FALSE;
+    }
+    FreePool (mFrameBufferBltLibConfigure);
+    mFrameBufferBltLibConfigure = NULL;
+  }
+  return Status;
 }

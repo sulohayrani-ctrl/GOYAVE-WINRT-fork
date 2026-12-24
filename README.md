@@ -43,7 +43,19 @@ The [Goyave RC2 release image](https://github.com/vizPilot/edk2-goyavewifi/relea
 
 ## SM-T116 menu build
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:113577a13de7fab817ddf0c682d4fa7f576398fc1ec62e53f3a8ddc72cf6b140 -->
+
 Use the **SM-T116** image from the [WinPE ACPI test release](https://github.com/adamkiblawi82-cpu/GOYAVE-WINRT/releases/tag/sm-t116-winpe-acpi-test) as the template (SHA-256 `d10c38afc66c11d2089817023235df96b6498e4cc1e73ff5e492098ff9c021f1`). Its source archive supplies the keypad and startup menu code, and the common high RAM range. Two of its five device trees describe 512 MiB boards. The SM-T116 build limits allocations to the common range even on 1 GiB models. The build flag selects firmware settings; it does not convert a Wi-Fi template.
+
+For a confirmed **1 GiB SM-T116**, set `SM_T116_1GB=TRUE` alongside `SM_T116=TRUE`. The MELFAS DT from the linked release (`mms_ts@48`) declares RAM from `0x80000000` to `0xc0000000`. The build exposes the RAM above the display carve-outs and retains the SMEM, modem and display reservations. The repacker preserves all five template DTs, so the 1 GiB image should only be used on matching hardware. The SM-T113 Wi-Fi build keeps its existing memory profile.
+
+Optionally set `EXPERIMENTAL_BGRX=TRUE` for the SM-T116 graphics test. This tries a separate 32-bit scanout in the DT display reservation and checks that the controller latched it before reporting 32-bit BGR in GOP. The regular image keeps the bootloader's RGB565 scanout. If the controller rejects the test mode and the stock mode can be restored, the test image uses RGB565. Check **Boot Manager → Goyave Diagnostics** for the actual mode. No panel timings or touch firmware are replaced.
+
+To check the 1 GiB memory map in emulation, use `tools/test-prepi.py --melfas-dtb /path/to/melfas.dtb <firmware.fd>`. The Windows loading bar verifies that an EFI loader started, but Windows PE startup after the loading bar and physical color order still need verification on the tablet.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ```sh
 SM_T116=TRUE EXPERIMENTAL_ACPI=TRUE SPRD_EVENT_TIMER=TRUE GOYAVE_TOUCH=TRUE \

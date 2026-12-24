@@ -19,6 +19,7 @@
   BaseMemoryLib
   CompilerIntrinsicsLib
   CacheMaintenanceLib
+  HobLib
 
 [Pcd]
   gSC8830PkgTokenSpaceGuid.PcdMipiFrameBufferAddress
@@ -27,3 +28,6 @@
   gSC8830PkgTokenSpaceGuid.PcdMipiFrameBufferPixelBpp
   gSC8830PkgTokenSpaceGuid.PcdMipiFrameBufferVisibleWidth
   gSC8830PkgTokenSpaceGuid.PcdMipiFrameBufferVisibleHeight
+
+[Guids]
+  gGoyaveFramebufferHandoffGuid

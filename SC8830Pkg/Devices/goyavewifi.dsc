@@ -14,13 +14,15 @@
   DEFINE SPRD_EVENT_TIMER        = FALSE
   DEFINE GOYAVE_TOUCH            = FALSE
   DEFINE DXE_QUIET               = FALSE
+  DEFINE SM_T116_1GB             = FALSE
+  DEFINE EXPERIMENTAL_BGRX       = FALSE
 
 !include SC8830Pkg/SC8830Pkg.dsc
 
 [PcdsFixedAtBuild.common]
   # SM-T116: limit to the RAM shared by all five bootloader DTs.
   gArmTokenSpaceGuid.PcdSystemMemoryBase|0x80000000
-!if $(SM_T116) == TRUE
+!if $(SM_T116) == TRUE && $(SM_T116_1GB) == FALSE
   gArmTokenSpaceGuid.PcdSystemMemorySize|0x20000000
 !else
   gArmTokenSpaceGuid.PcdSystemMemorySize|0x40000000

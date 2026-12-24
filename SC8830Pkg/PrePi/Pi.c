@@ -7,6 +7,7 @@
 **/
 
 #include <PiPei.h>
+#include <Guid/GoyaveFramebufferHandoff.h>
 
 #include <Library/PrePiLib.h>
 #include <Library/PrePiHobListPointerLib.h>
@@ -41,8 +42,8 @@ CEntryPoint (
                             (VOID *)(PoolBase + PoolSize));
   PrePeiSetHobList (HobList);
   BuildStackHob (StackBase, StackSize);
-  BOOLEAN GraphicsOwnsDisplay = FALSE;
-  BuildGuidDataHob (&gGoyaveFramebufferHandoffGuid, &GraphicsOwnsDisplay, sizeof (GraphicsOwnsDisplay));
+  GOYAVE_FRAMEBUFFER_HANDOFF Display = { FALSE, FALSE };
+  BuildGuidDataHob (&gGoyaveFramebufferHandoffGuid, &Display, sizeof (Display));
 
   DEBUG ((DEBUG_INFO, "PrePi: configuring MMU\n"));
   Status = MemoryPeim ();

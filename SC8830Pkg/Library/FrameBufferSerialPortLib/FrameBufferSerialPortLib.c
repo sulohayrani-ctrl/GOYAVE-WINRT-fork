@@ -10,8 +10,11 @@
 
 #include "FrameBufferSerialPortLib.h"
 
-#ifdef GOYAVE_DXE_CORE_TRACE
+#if defined(GOYAVE_DXE_CORE_TRACE) || defined(GOYAVE_CPU_DXE_TRACE)
 #include <Library/HobLib.h>
+#include <Guid/GoyaveFramebufferHandoff.h>
+#endif
+#ifdef GOYAVE_DXE_CORE_TRACE
 extern VOID *gHobList;
 STATIC BOOLEAN mTraceStarted;
 STATIC BOOLEAN mGraphicsOwnsDisplay;
@@ -55,23 +58,42 @@ WriteText (IN UINT8 *Buffer, IN UINTN Count, IN UINT16 Color)
 {
   BOOLEAN Interrupts = ArmGetInterruptState ();
   UINTN FirstRow = 0;
-  UINT16 *Dirty = NULL;
+  UINT8 *Dirty = NULL;
+  UINT8 *Base = (UINT8 *)mPixels;
+  UINTN PixelBytes = 2;
+  UINTN RowBytes = ROW_BYTES;
+  UINT32 PixelColor = Color;
+#if defined(GOYAVE_DXE_CORE_TRACE) || defined(GOYAVE_CPU_DXE_TRACE)
+  EFI_HOB_GUID_TYPE *Hob;
+  CONST GOYAVE_FRAMEBUFFER_HANDOFF *Display;
+#endif
 
   ArmDisableInterrupts ();
 #ifdef GOYAVE_DXE_CORE_TRACE
-  // Core publishes gHobList after relocating the HOBs. Never save its address.
-  if (!mGraphicsOwnsDisplay && (gHobList != NULL)) {
-    EFI_HOB_GUID_TYPE *Hob = GetNextGuidHob (&gGoyaveFramebufferHandoffGuid, gHobList);
-    mGraphicsOwnsDisplay = Hob == NULL || GET_GUID_HOB_DATA_SIZE (Hob) < sizeof (BOOLEAN) ||
-                           *(CONST BOOLEAN *)GET_GUID_HOB_DATA (Hob);
+  // Read the current HOB list, which DXE can relocate.
+  Hob = (gHobList != NULL) ? GetNextGuidHob (&gGoyaveFramebufferHandoffGuid, gHobList) : NULL;
+#elif defined(GOYAVE_CPU_DXE_TRACE)
+  Hob = GetFirstGuidHob (&gGoyaveFramebufferHandoffGuid);
+#endif
+#if defined(GOYAVE_DXE_CORE_TRACE) || defined(GOYAVE_CPU_DXE_TRACE)
+  Display = ((Hob != NULL) && (GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (*Display))) ?
+            GET_GUID_HOB_DATA (Hob) : NULL;
+  if ((Display != NULL) && Display->Bgrx) {
+    Base += GOYAVE_BGRX_OFFSET;
+    PixelBytes = 4;
+    RowBytes *= 2;
+    PixelColor = (Color == FB_RGB565_YELLOW) ? 0x00ffff00 : 0x00ffffff;
   }
+#endif
+#ifdef GOYAVE_DXE_CORE_TRACE
+  mGraphicsOwnsDisplay = (Display != NULL) && Display->GraphicsOwnsDisplay;
   if (mGraphicsOwnsDisplay && (Color != FB_RGB565_YELLOW)) {
     if (Interrupts) {
       ArmEnableInterrupts ();
     }
     return Count;
   }
-  if (!mTraceStarted && (Count != 0)) {
+  if (!mTraceStarted && !mGraphicsOwnsDisplay && (Count != 0)) {
     ResetFb ();
     mTraceStarted = TRUE;
   }
@@ -111,27 +133,32 @@ WriteText (IN UINT8 *Buffer, IN UINTN Count, IN UINT16 Color)
       mNewLine = TRUE;
     }
 
-    UINT16 *Line = mPixels + mRow * STRIDE * FONT_HEIGHT;
+    UINT8 *Line = Base + mRow * RowBytes;
     if ((Dirty != NULL) && (Dirty != Line)) {
-      WriteBackDataCacheRange (Dirty, ROW_BYTES);
+      WriteBackDataCacheRange (Dirty, RowBytes);
     }
     Dirty = Line;
     if (mNewLine) {
-      ZeroMem (Line, ROW_BYTES);
+      ZeroMem (Line, RowBytes);
       mNewLine = FALSE;
     }
     // Each font word contains six rows, five bits per row.
     for (UINTN Y = 0; Y < FONT_HEIGHT; Y++) {
       UINT32 Bits = font5x12[(Ch - 32) * 2 + Y / 6] >> (Y % 6 * FONT_WIDTH);
-      UINT16 *Pixel = Line + Y * STRIDE + mColumn * CELL_WIDTH;
+      UINT8 *Pixel = Line + (Y * STRIDE + mColumn * CELL_WIDTH) * PixelBytes;
       for (UINTN X = 0; X < FONT_WIDTH; X++) {
-        Pixel[X] = (Bits & (1U << X)) ? Color : FB_RGB565_BLACK;
+        UINT32 Value = (Bits & (1U << X)) ? PixelColor : 0;
+        if (PixelBytes == 4) {
+          ((UINT32 *)Pixel)[X] = Value;
+        } else {
+          ((UINT16 *)Pixel)[X] = (UINT16)Value;
+        }
       }
     }
     mColumn++;
   }
   if (Dirty != NULL) {
-    WriteBackDataCacheRange (Dirty, ROW_BYTES);
+    WriteBackDataCacheRange (Dirty, RowBytes);
   }
   if (Interrupts) {
     ArmEnableInterrupts ();

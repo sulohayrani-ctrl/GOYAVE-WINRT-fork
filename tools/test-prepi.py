@@ -24,7 +24,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("firmware", type=Path)
     parser.add_argument("--sm-t116", action="store_true", help="check common 512 MiB board memory map")
+    parser.add_argument("--melfas-dtb", type=Path, help="validate the 1 GiB profile against its MELFAS DTB")
     args = parser.parse_args()
+    if args.melfas_dtb and args.sm_t116:
+        parser.error("choose either the common map or the MELFAS map")
 
     emu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     emu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_A15)
@@ -78,6 +81,35 @@ def main():
             for low, high in ((0x87800000, 0x87A40000), (0x88000000, 0x89C00000), (0x9EEF4000, 0x9FB00000)):
                 if base < high and end > low:
                     raise SystemExit(f"RAM overlaps reserved region at {low:#x}")
+    if args.melfas_dtb:
+        from subprocess import check_output
+
+        fdt = args.melfas_dtb
+        def prop(node, name):
+            return check_output(["fdtget", "-tx", str(fdt), node, name], text=True).split()
+
+        dram_base, dram_size = (int(value, 16) for value in prop("/memory", "reg"))
+        assert (dram_base, dram_size) == (0x80000000, 0x40000000)
+        assert prop("/i2c@f536c000/mms_ts@48", "reg") == ["48"]
+        assert (0x9FB00000, 0x20500000) in ram, "high RAM absent"
+        dtb = fdt.read_bytes()
+        cursor = unpack_from(">I", dtb, 16)[0]
+        reserves = []
+        while True:
+            base, size = unpack_from(">QQ", dtb, cursor)
+            if base == size == 0:
+                break
+            reserves.append((base, base + size))
+            cursor += 16
+        assert len(reserves) == 4
+        assert any(a <= 0x9EEF4000 + 0x200000 and 0x9EEF4000 + 0x200000 + 1024 * 600 * 4 <= b
+                   for a, b in reserves), "BGRX plane outside the display reservation"
+        for base, size in ram:
+            end = base + size
+            assert dram_base <= base < end <= dram_base + dram_size
+            assert all(end <= low or high <= base for low, high in reserves), "RAM covers a DT reservation"
+        print("MELFAS device tree: RAM and BGRX plane respect all four reservations.")
+
     if stacks != [(STACK_BASE, STACK_SIZE, 4)]:
         raise SystemExit(f"Unexpected stack allocation HOB: {stacks}")
     if not STACK_BASE <= emu.reg_read(UC_ARM_REG_SP) <= STACK_BASE + STACK_SIZE:

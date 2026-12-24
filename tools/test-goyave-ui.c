@@ -106,8 +106,31 @@ static void TestFramebuffer (void) {
   free (Config);
 }
 
+static void TestBgrx (void) {
+  UINT32 Pixels[4] = {0};
+  EFI_GRAPHICS_OUTPUT_MODE_INFORMATION Info = {
+    .HorizontalResolution = 2, .VerticalResolution = 2,
+    .PixelFormat = PixelBlueGreenRedReserved8BitPerColor, .PixelsPerScanLine = 2
+  };
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Colors[2] = {{.Red = 255}, {.Blue = 255}};
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Readback[2] = {{0}};
+  UINTN Size = 0;
+
+  assert (FrameBufferBltConfigure (Pixels, &Info, NULL, &Size) == RETURN_BUFFER_TOO_SMALL);
+  FRAME_BUFFER_CONFIGURE *Config = malloc (Size);
+  assert (Config != NULL);
+  assert (FrameBufferBltConfigure (Pixels, &Info, Config, &Size) == RETURN_SUCCESS);
+  assert (FrameBufferBlt (Config, Colors, EfiBltBufferToVideo, 0,0, 0,1, 2,1, 0) == RETURN_SUCCESS);
+  assert (Pixels[0] == 0 && Pixels[1] == 0);
+  assert (Pixels[2] == 0x00ff0000 && Pixels[3] == 0x000000ff);
+  assert (FrameBufferBlt (Config, Readback, EfiBltVideoToBltBuffer, 0,1, 0,0, 2,1, 0) == RETURN_SUCCESS);
+  assert (memcmp (Readback, Colors, sizeof (Colors)) == 0);
+  free (Config);
+}
+
 int main (void) {
   TestReports ();
   TestFramebuffer ();
+  TestBgrx ();
   return 0;
 }

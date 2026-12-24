@@ -13,6 +13,8 @@
 
 [Sources.common]
   SimpleFbDxe.c
+  Dispc.c
+  Dispc.h
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -33,6 +35,8 @@
   FrameBufferBltLib
   CacheMaintenanceLib
   HobLib
+  IoLib
+  TimerLib
 
 [Protocols]
   gEfiGraphicsOutputProtocolGuid ## PRODUCES

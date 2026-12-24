@@ -229,6 +229,12 @@
 [BuildOptions]
 !if $(SM_T116) == TRUE
   GCC:*_*_*_CC_FLAGS = -std=gnu11 -DGOYAVE_SM_T116
+!if $(SM_T116_1GB) == TRUE
+  GCC:*_*_*_CC_FLAGS = -DGOYAVE_SM_T116_1GB
+!endif
+!if $(EXPERIMENTAL_BGRX) == TRUE
+  GCC:*_*_*_CC_FLAGS = -DGOYAVE_EXPERIMENTAL_BGRX
+!endif
 !else
   # GCC 15 defaults to C23, which breaks this old LK/U-Boot derived code (bool keyword, () == (void), ...)
   GCC:*_*_*_CC_FLAGS = -std=gnu11

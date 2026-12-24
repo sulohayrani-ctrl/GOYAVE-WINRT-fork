@@ -123,7 +123,18 @@ GoyaveDiagnosticsMain (
                         )) &&
       (Gop->Mode != NULL) && (Gop->Mode->Info != NULL))
   {
-    Print (L"Display: %u x %u\n", Gop->Mode->Info->HorizontalResolution, Gop->Mode->Info->VerticalResolution);
+    CONST CHAR16 *Format = L"other";
+    if (Gop->Mode->Info->PixelFormat == PixelBlueGreenRedReserved8BitPerColor) {
+      Format = L"32-bit BGR";
+    } else if ((Gop->Mode->Info->PixelFormat == PixelBitMask) &&
+               (Gop->Mode->Info->PixelInformation.RedMask == 0xf800) &&
+               (Gop->Mode->Info->PixelInformation.GreenMask == 0x07e0) &&
+               (Gop->Mode->Info->PixelInformation.BlueMask == 0x001f)) {
+      Format = L"RGB565";
+    }
+    Print (L"Display: %u x %u, %s (framebuffer 0x%Lx)\n",
+           Gop->Mode->Info->HorizontalResolution, Gop->Mode->Info->VerticalResolution,
+           Format, Gop->Mode->FrameBufferBase);
   } else {
     Print (L"Console graphics unavailable\n");
   }

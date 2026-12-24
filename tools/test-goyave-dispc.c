@@ -1,0 +1,78 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/* Exercise the scanout transition with a simulated MMIO latch and failures. */
+#include <assert.h>
+#include <Uefi.h>
+#include <Library/IoLib.h>
+#include <Library/TimerLib.h>
+#include "../SC8830Pkg/Drivers/SimpleFbDxe/Dispc.h"
+
+#define STOCK 0x9eef4000U
+#define BGRX  0x9f0f4000U
+#define BASE  0x20800000U
+
+static UINT32 Registers[64];
+static UINTN Writes;
+static UINTN Delays;
+static BOOLEAN RejectBgrx;
+
+UINT32 EFIAPI MmioRead32 (UINTN Address) {
+  assert (Address >= BASE && Address < BASE + sizeof (Registers));
+  return Registers[(Address - BASE) / 4];
+}
+
+UINT32 EFIAPI MmioWrite32 (UINTN Address, UINT32 Value) {
+  assert (Address >= BASE && Address < BASE + sizeof (Registers));
+  Writes++;
+  Registers[(Address - BASE) / 4] = Value;
+  return Value;
+}
+
+UINT32 EFIAPI MmioOr32 (UINTN Address, UINT32 Bits) {
+  UINT32 Value = MmioWrite32 (Address, MmioRead32 (Address) | Bits);
+  assert (Address == BASE + 0x80);
+  if (!RejectBgrx || Registers[0x44 / 4] == STOCK) {
+    Registers[0xe4 / 4] = Registers[0x44 / 4];
+    Registers[0xe0 / 4] = Registers[0x40 / 4];
+  }
+  return Value;
+}
+
+UINTN EFIAPI MicroSecondDelay (UINTN Delay) {
+  Delays++;
+  return Delay;
+}
+
+static void StartStock (void) {
+  Registers[0] = BIT0 | BIT4 | BIT16;
+  Registers[0x40 / 4] = 0x255;
+  Registers[0x44 / 4] = STOCK;
+  Registers[0x48 / 4] = (600U << 16) | 1024;
+  Registers[0x4c / 4] = 1024;
+  Registers[0x80 / 4] = 0;
+  Registers[0xe0 / 4] = 0x255;
+  Registers[0xe4 / 4] = STOCK;
+  Writes = Delays = 0;
+}
+
+int main (void) {
+  GOYAVE_DISPC_STATE Previous;
+
+  StartStock ();
+  Registers[0x4c / 4] = 800;
+  assert (DispcEnableBgrx (STOCK, BGRX, 1024, 600, &Previous) == EFI_UNSUPPORTED);
+  assert (Writes == 0);
+
+  StartStock ();
+  assert (DispcEnableBgrx (STOCK, BGRX, 1024, 600, &Previous) == EFI_SUCCESS);
+  assert (Registers[0xe4 / 4] == BGRX && Registers[0xe0 / 4] == 0x135);
+  assert (Registers[0] == (BIT4 | BIT0));
+  assert (DispcRestoreRgb565 (STOCK, &Previous));
+  assert (Registers[0xe4 / 4] == STOCK && Registers[0xe0 / 4] == 0x255);
+
+  StartStock ();
+  RejectBgrx = TRUE;
+  assert (DispcEnableBgrx (STOCK, BGRX, 1024, 600, &Previous) == EFI_TIMEOUT);
+  assert (Delays == 500 && Registers[0x44 / 4] == STOCK && Registers[0xe4 / 4] == STOCK);
+  assert (Registers[0] == (BIT16 | BIT4 | BIT0));
+  return 0;
+}
