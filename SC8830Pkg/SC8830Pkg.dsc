@@ -226,7 +226,11 @@
   MdeModulePkg/Universal/Variable/RuntimeDxe/VariableRuntimeDxe.inf
 
   ArmPkg/Drivers/ArmGic/ArmGicDxe.inf
+!if $(SPRD_EVENT_TIMER) == TRUE
+  SC8830Pkg/Drivers/SprdTimerDxe/SprdTimerDxe.inf
+!else
   ArmPkg/Drivers/TimerDxe/TimerDxe.inf
+!endif
 
   MdeModulePkg/Universal/WatchdogTimerDxe/WatchdogTimer.inf
 
@@ -239,6 +243,9 @@
   SC8830Pkg/Drivers/SprdClockDxe/SprdClockDxe.inf
   SC8830Pkg/Drivers/SprdDmaDxe/SprdDmaDxe.inf
   SC8830Pkg/Drivers/SprdI2CDxe/SprdI2CDxe.inf
+!if $(GOYAVE_TOUCH) == TRUE
+  SC8830Pkg/Drivers/GoyaveTouchDxe/GoyaveTouchDxe.inf
+!endif
 
   #
   # Buttons
@@ -293,7 +300,11 @@
   # ACPI Support
   #
   MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
+!if $(EXPERIMENTAL_ACPI) == TRUE
+  SC8830Pkg/Drivers/GoyaveAcpiDxe/GoyaveAcpiDxe.inf
+!else
   MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
+!endif
   MdeModulePkg/Universal/Acpi/BootGraphicsResourceTableDxe/BootGraphicsResourceTableDxe.inf
 
   #

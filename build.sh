@@ -52,7 +52,15 @@ cd "$edk2"
 set -- # edksetup.sh reads the caller's positional arguments.
 source ./edksetup.sh
 cd "$WORKSPACE"
-build -a ARM -t GCC5 -b DEBUG -n "$jobs" -p SC8830Pkg/Devices/goyavewifi.dsc
+build_flags=()
+for flag in EXPERIMENTAL_ACPI SPRD_EVENT_TIMER GOYAVE_TOUCH; do
+  case ${!flag:-FALSE} in
+    TRUE) build_flags+=(-D "$flag=TRUE") ;;
+    FALSE) ;;
+    *) echo "$flag must be TRUE or FALSE" >&2; exit 2 ;;
+  esac
+done
+build -a ARM -t GCC5 -b DEBUG -n "$jobs" -p SC8830Pkg/Devices/goyavewifi.dsc "${build_flags[@]}"
 
 fd="$WORKSPACE/Build/SC8830Pkg/DEBUG_GCC5/FV/SC8830PKG_UEFI.fd"
 python3 "$root/tools/make-kernel-payload.py" "$fd" "$root/out/kernel.img-kernel" "${GCC5_ARM_PREFIX}"

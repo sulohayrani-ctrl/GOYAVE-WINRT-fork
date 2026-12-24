@@ -382,6 +382,17 @@ AddInput (
 }
 
 STATIC
+BOOLEAN
+EFIAPI
+HasPhysicalDevicePath (
+  IN EFI_HANDLE   Handle,
+  IN CONST CHAR16 *ReportText
+  )
+{
+  return DevicePathFromHandle (Handle) != NULL;
+}
+
+STATIC
 INTN
 PlatformRegisterBootOption (
   EFI_DEVICE_PATH_PROTOCOL *DevicePath,
@@ -611,6 +622,7 @@ PlatformBootManagerBeforeConsole (
   // on them to ConIn.
   //
   FilterAndProcess (&gSc8830KeypadDeviceProtocolGuid, NULL, AddInput);
+  FilterAndProcess (&gEfiAbsolutePointerProtocolGuid, HasPhysicalDevicePath, AddInput);
   // Register setup key then
   PlatformRegisterSetupKey();
 

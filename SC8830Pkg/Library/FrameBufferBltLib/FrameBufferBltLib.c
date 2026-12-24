@@ -216,12 +216,12 @@ FrameBufferBltLibVideoFill (
   //
   // BltBuffer to Video: Source is BltBuffer, destination is Video
   //
-  if (DestinationY + Height > Configure->Height) {
+  if (DestinationY > Configure->Height || Height > Configure->Height - DestinationY) {
     DEBUG ((EFI_D_VERBOSE, "VideoFill: Past screen (Y)\n"));
     return RETURN_INVALID_PARAMETER;
   }
 
-  if (DestinationX + Width > Configure->Width) {
+  if (DestinationX > Configure->Width || Width > Configure->Width - DestinationX) {
     DEBUG ((EFI_D_VERBOSE, "VideoFill: Past screen (X)\n"));
     return RETURN_INVALID_PARAMETER;
   }
@@ -233,7 +233,7 @@ FrameBufferBltLibVideoFill (
 
   WidthInBytes = Width * Configure->BytesPerPixel;
 
-  Uint32 = *(UINT32*) Color;
+  CopyMem (&Uint32, Color, sizeof (Uint32));
   WideFill =
     (UINT32) (
     (((Uint32 << Configure->PixelShl[0]) >> Configure->PixelShr[0]) &
@@ -274,7 +274,8 @@ FrameBufferBltLibVideoFill (
     }
   }
 
-  if (UseWideFill && (DestinationX == 0) && (Width == Configure->PixelsPerScanLine)) {
+  if (UseWideFill && (DestinationX == 0) && (Width == Configure->PixelsPerScanLine) &&
+      (((UINTN)Configure->FrameBuffer + DestinationY * WidthInBytes) & 3) == 0) {
     DEBUG ((EFI_D_VERBOSE, "VideoFill (wide, one-shot)\n"));
     Offset = DestinationY * Configure->PixelsPerScanLine;
     Offset = Configure->BytesPerPixel * Offset;
@@ -286,7 +287,7 @@ FrameBufferBltLibVideoFill (
       SizeInBytes &= 3;
     }
     if (SizeInBytes > 0) {
-      SetMem (Destination, SizeInBytes, (UINT8) (UINTN) WideFill);
+      CopyMem (Destination, &WideFill, SizeInBytes);
     }
   } else {
     LineBufferReady = FALSE;
@@ -372,11 +373,11 @@ FrameBufferBltLibVideoToBltBuffer (
   //
   // Video to BltBuffer: Source is Video, destination is BltBuffer
   //
-  if (SourceY + Height > Configure->Height) {
+  if (SourceY > Configure->Height || Height > Configure->Height - SourceY) {
     return RETURN_INVALID_PARAMETER;
   }
 
-  if (SourceX + Width > Configure->Width) {
+  if (SourceX > Configure->Width || Width > Configure->Width - SourceX) {
     return RETURN_INVALID_PARAMETER;
   }
 
@@ -482,11 +483,11 @@ FrameBufferBltLibBufferToVideo (
   //
   // BltBuffer to Video: Source is BltBuffer, destination is Video
   //
-  if (DestinationY + Height > Configure->Height) {
+  if (DestinationY > Configure->Height || Height > Configure->Height - DestinationY) {
     return RETURN_INVALID_PARAMETER;
   }
 
-  if (DestinationX + Width > Configure->Width) {
+  if (DestinationX > Configure->Width || Width > Configure->Width - DestinationX) {
     return RETURN_INVALID_PARAMETER;
   }
 
@@ -580,19 +581,19 @@ FrameBufferBltLibVideoToVideo (
   //
   // Video to Video: Source is Video, destination is Video
   //
-  if (SourceY + Height > Configure->Height) {
+  if (SourceY > Configure->Height || Height > Configure->Height - SourceY) {
     return RETURN_INVALID_PARAMETER;
   }
 
-  if (SourceX + Width > Configure->Width) {
+  if (SourceX > Configure->Width || Width > Configure->Width - SourceX) {
     return RETURN_INVALID_PARAMETER;
   }
 
-  if (DestinationY + Height > Configure->Height) {
+  if (DestinationY > Configure->Height || Height > Configure->Height - DestinationY) {
     return RETURN_INVALID_PARAMETER;
   }
 
-  if (DestinationX + Width > Configure->Width) {
+  if (DestinationX > Configure->Width || Width > Configure->Width - DestinationX) {
     return RETURN_INVALID_PARAMETER;
   }
 
@@ -615,8 +616,8 @@ FrameBufferBltLibVideoToVideo (
     //
     // Copy from last line to avoid source is corrupted by copying
     //
-    Source += Height * LineStride;
-    Destination += Height * LineStride;
+    Source += (Height - 1) * LineStride;
+    Destination += (Height - 1) * LineStride;
     LineStride = -LineStride;
   }
 
@@ -672,7 +673,8 @@ FrameBufferBlt (
   IN     UINTN                                 Delta
   )
 {
-  if (Configure == NULL) {
+  if (Configure == NULL ||
+      (BltBuffer == NULL && BltOperation != EfiBltVideoToVideo)) {
     return RETURN_INVALID_PARAMETER;
   }
 

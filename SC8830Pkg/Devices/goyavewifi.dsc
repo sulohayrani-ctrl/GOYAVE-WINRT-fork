@@ -9,6 +9,10 @@
   SKUID_IDENTIFIER               = DEFAULT
   FLASH_DEFINITION               = SC8830Pkg/SC8830Pkg.fdf
 
+  DEFINE EXPERIMENTAL_ACPI       = FALSE
+  DEFINE SPRD_EVENT_TIMER        = FALSE
+  DEFINE GOYAVE_TOUCH            = FALSE
+
 !include SC8830Pkg/SC8830Pkg.dsc
 
 [PcdsFixedAtBuild.common]

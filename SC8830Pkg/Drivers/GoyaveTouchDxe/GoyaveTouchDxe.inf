@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = GoyaveTouchDxe
+  FILE_GUID      = 720ed447-0bbd-4f9f-a242-09b5f3f07d8b
+  MODULE_TYPE    = DXE_DRIVER
+  VERSION_STRING = 1.0
+  ENTRY_POINT    = GoyaveTouchInitialize
+
+[Sources]
+  GoyaveTouchDxe.c
+  TouchReport.c
+  TouchReport.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  SC8830Pkg/SC8830Pkg.dec
+
+[LibraryClasses]
+  DebugLib
+  IoLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gSprdGpioProtocolGuid
+  gEfiTimerArchProtocolGuid
+  gEfiAbsolutePointerProtocolGuid
+  gEfiSimpleTextInProtocolGuid
+  gEfiSimpleTextInputExProtocolGuid
+  gEfiDevicePathProtocolGuid
+
+[Depex]
+  gSprdGpioProtocolGuid AND gEfiTimerArchProtocolGuid

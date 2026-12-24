@@ -41,7 +41,14 @@ The [Goyave RC2 release image](https://github.com/vizPilot/edk2-goyavewifi/relea
 
 - **UEFI Shell:** Press **Volume Up** during the five-second wait for Boot Manager. Choose **UEFI Shell** or **Goyave Diagnostics**. Diagnostics checks display, timers, disks, and keypad input. Home is Enter.
 - **Linux and other ARM EFI programs:** Use a 32-bit ARM EFI loader at `\EFI\BOOT\BOOTARM.EFI` on a FAT volume the firmware can read, or launch the EFI application from the shell. Linux needs a kernel with the ARM EFI stub, a device tree compatible with that kernel and board, and a root filesystem (or initramfs). For a manual shell test, e.g. `fs0:\linux.efi dtb=\goyave.dtb initrd=\initramfs.img`, use the filesystem ID that actually contains your files and supply the kernel's required root arguments. See the [Linux EFI stub documentation](https://docs.kernel.org/admin-guide/efi-stub.html).
-- **Windows RT:** If a readable FAT filesystem contains `\EFI\Microsoft\Boot\bootmgfw.efi`, Boot Manager lists **Windows Boot Manager (experimental)** for manual launch. This is a loader entry. Windows RT still needs working SC8830 ACPI, a supported framebuffer mode and native Windows drivers for boot storage. The existing ACPI files are reference material and are left out of the firmware. See [Windows UEFI requirements](https://learn.microsoft.com/en-us/windows-hardware/drivers/bringup/uefi-requirements-that-apply-to-all-windows-platforms).
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:52c745c760d8a4d7fe2b4e66326bda06d62d7faaa1d2f37c64bc44dc05285b4e -->
+
+- **Windows RT:** If a readable FAT filesystem contains `\EFI\Microsoft\Boot\bootmgfw.efi`, Boot Manager lists **Windows Boot Manager (experimental)** for manual launch. This is a loader entry. Windows RT still needs working SC8830 ACPI, a supported framebuffer mode and native Windows drivers for boot storage. The default build leaves the reference ACPI files out; see [the experimental hardware build options](docs/experimental-hardware.md) for the ACPI, timer and touch ports. See [Windows UEFI requirements](https://learn.microsoft.com/en-us/windows-hardware/drivers/bringup/uefi-requirements-that-apply-to-all-windows-platforms).
+
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 The firmware still needs testing on an SM-T113NU. The boot menu, EFI loaders, eMMC, and operating system handoff have not been verified on hardware. microSD and USB host remain unsupported.
 

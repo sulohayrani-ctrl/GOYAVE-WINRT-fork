@@ -1,0 +1,505 @@
+/** @file
+  Poll the Goyave touchscreen over SC8830 I2C1 and expose UEFI pointer input.
+  SPDX-License-Identifier: BSD-2-Clause-Patent
+**/
+
+#include <Uefi.h>
+#include <Library/DebugLib.h>
+#include <Library/IoLib.h>
+#include <Library/TimerLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Protocol/AbsolutePointer.h>
+#include <Protocol/DevicePath.h>
+#include <Protocol/SimpleTextIn.h>
+#include <Protocol/SimpleTextInEx.h>
+#include <Protocol/SprdGpio.h>
+
+#include "../SprdI2CDxe/I2C.h"
+#include "TouchReport.h"
+
+#define I2C1_BASE     0x70600000U
+#define TOUCH_IRQ_PIN 82U
+#define BT532_ADDR    0x20U
+#define MMS_ADDR      0x48U
+
+STATIC SPRD_GPIO                   *mGpio;
+STATIC UINT8                       mAddress;
+STATIC UINT8                       mMelfasId;
+STATIC UINTN                       mBtMode;
+STATIC EFI_EVENT                   mPollEvent;
+STATIC TOUCH_POINT                 mStart;
+STATIC TOUCH_POINT                 mLast;
+STATIC EFI_ABSOLUTE_POINTER_STATE  mState;
+STATIC EFI_INPUT_KEY               mKey;
+STATIC BOOLEAN                     mPointerPending;
+STATIC BOOLEAN                     mTouching;
+STATIC BOOLEAN                     mSuppressGesture;
+
+STATIC struct {
+  EFI_KEY_DATA          Data;
+  EFI_KEY_NOTIFY_FUNCTION Notify;
+} mNotifications[8];
+
+STATIC EFI_ABSOLUTE_POINTER_MODE mMode = { 0, 0, 0, TOUCH_MAX_X, TOUCH_MAX_Y, 0, 0 };
+
+#pragma pack(1)
+STATIC struct {
+  VENDOR_DEVICE_PATH        Vendor;
+  EFI_DEVICE_PATH_PROTOCOL  End;
+} mPath = {
+  {
+    { HARDWARE_DEVICE_PATH, HW_VENDOR_DP, { sizeof (VENDOR_DEVICE_PATH), 0 } },
+    { 0x720ed447, 0x0bbd, 0x4f9f, { 0xa2, 0x42, 0x09, 0xb5, 0xf3, 0xf0, 0x7d, 0x8b } }
+  },
+  { END_DEVICE_PATH_TYPE, END_ENTIRE_DEVICE_PATH_SUBTYPE, { sizeof (EFI_DEVICE_PATH_PROTOCOL), 0 } }
+};
+#pragma pack()
+
+STATIC EFI_STATUS
+I2cCommand (
+  IN UINT32  Command,
+  OUT UINT8  *Data OPTIONAL
+  )
+{
+  UINT32  Result;
+  UINTN   Retry;
+
+  MmioWrite32 (I2C1_BASE + I2C_CMD, Command);
+  for (Retry = 0; Retry < 500; Retry++) {
+    Result = MmioRead32 (I2C1_BASE + I2C_CMD);
+    if (((Result & I2C_CMD_BUSY) == 0) &&
+        ((MmioRead32 (I2C1_BASE + I2C_CTL) & I2CCTL_INT) != 0)) {
+      MmioWrite32 (I2C1_BASE + I2C_CMD, (Result & I2C_CMD_DATA) | I2C_CMD_INT_ACK);
+      if (Data != NULL) {
+        *Data = (UINT8)(Result >> 8);
+      }
+      return (((Command & I2C_CMD_WRITE) != 0) && ((Result & I2C_CMD_ACK) != 0))
+             ? EFI_NO_RESPONSE : EFI_SUCCESS;
+    }
+    MicroSecondDelay (2);
+  }
+  return EFI_TIMEOUT;
+}
+
+STATIC EFI_STATUS
+TouchTransfer (
+  IN UINT8   Address,
+  IN UINT16  Register,
+  OUT UINT8  *Data OPTIONAL,
+  IN UINTN   Size
+  )
+{
+  EFI_STATUS  Status;
+  UINTN       Index;
+  BOOLEAN     WideRegister;
+
+  WideRegister = (Address == BT532_ADDR);
+  Status = I2cCommand ((Address << 9) | I2C_CMD_START | I2C_CMD_WRITE, NULL);
+  if (!EFI_ERROR (Status)) {
+    Status = I2cCommand (((Register & 0xffU) << 8) | I2C_CMD_WRITE, NULL);
+  }
+  if (WideRegister && !EFI_ERROR (Status)) {
+    // Zinitix uses a separate read transaction after writing its LE register.
+    Status = I2cCommand ((Register & 0xff00U) | I2C_CMD_WRITE | I2C_CMD_STOP, NULL);
+    if (!EFI_ERROR (Status)) {
+      MicroSecondDelay (50);
+    }
+  }
+  if ((Size != 0) && !EFI_ERROR (Status)) {
+    Status = I2cCommand ((Address << 9) | BIT8 | I2C_CMD_START | I2C_CMD_WRITE, NULL);
+    for (Index = 0; (Index < Size) && !EFI_ERROR (Status); Index++) {
+      Status = I2cCommand (
+                 I2C_CMD_READ | ((Index + 1 == Size) ? I2C_CMD_STOP | I2C_CMD_TX_ACK : 0),
+                 &Data[Index]
+                 );
+    }
+  }
+  if (EFI_ERROR (Status)) {
+    I2cCommand (I2C_CMD_STOP, NULL);
+  }
+  return Status;
+}
+
+STATIC TOUCH_REPORT
+ReadTouch (
+  OUT TOUCH_POINT  *Point
+  )
+{
+  UINT8    Data[44];
+  UINT8    Size;
+  BOOLEAN  ReadOk;
+
+  if (mAddress == BT532_ADDR) {
+    Size = (mBtMode == 2) ? 44 : 34;
+    ReadOk = !EFI_ERROR (TouchTransfer (mAddress, 0x80, Data, Size));
+    if (EFI_ERROR (TouchTransfer (mAddress, 0x03, NULL, 0)) || !ReadOk) {
+      return TouchCancel;
+    }
+    return DecodeBt532 (Data, Size, mBtMode, Point);
+  }
+
+  if (EFI_ERROR (TouchTransfer (mAddress, 0x0f, &Size, 1))) {
+    mMelfasId = 0;
+    return TouchCancel;
+  }
+  if (Size == 0) {
+    return TouchNoReport;
+  }
+  if ((Size > sizeof (Data)) || EFI_ERROR (TouchTransfer (mAddress, 0x10, Data, Size))) {
+    mMelfasId = 0;
+    return TouchCancel;
+  }
+  return DecodeMelfas (Data, Size, &mMelfasId, Point);
+}
+
+STATIC VOID
+NotifyGesture (
+  IN EFI_INPUT_KEY  Key
+  )
+{
+  UINTN        Index;
+  EFI_KEY_DATA Data = { Key, { EFI_SHIFT_STATE_VALID, EFI_TOGGLE_STATE_VALID } };
+
+  for (Index = 0; Index < ARRAY_SIZE (mNotifications); Index++) {
+    if ((mNotifications[Index].Notify != NULL) &&
+        (mNotifications[Index].Data.Key.ScanCode == Key.ScanCode) &&
+        (mNotifications[Index].Data.Key.UnicodeChar == Key.UnicodeChar) &&
+        ((mNotifications[Index].Data.KeyState.KeyShiftState & ~EFI_SHIFT_STATE_VALID) == 0) &&
+        ((mNotifications[Index].Data.KeyState.KeyToggleState & ~EFI_TOGGLE_STATE_VALID) == 0)) {
+      mNotifications[Index].Notify (&Data);
+    }
+  }
+}
+
+STATIC VOID EFIAPI
+PollTouch (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  TOUCH_POINT   Point;
+  TOUCH_REPORT  Report;
+  EFI_INPUT_KEY Gesture;
+
+  if (mGpio->Get (TOUCH_IRQ_PIN) != 0) {
+    return;
+  }
+
+  Report = ReadTouch (&Point);
+  if (Report == TouchContact) {
+    if (!mTouching) {
+      mStart = Point;
+      mTouching = TRUE;
+    }
+    mLast = Point;
+    mState.CurrentX = Point.X;
+    mState.CurrentY = Point.Y;
+    mState.ActiveButtons = EFI_ABSP_TouchActive;
+    mPointerPending = TRUE;
+  } else if (Report == TouchCancel) {
+    mSuppressGesture = TRUE;
+    if (mTouching) {
+      mState.ActiveButtons = 0;
+      mPointerPending = TRUE;
+      mTouching = FALSE;
+    }
+  } else if (Report == TouchRelease) {
+    if (mTouching) {
+      mState.ActiveButtons = 0;
+      mPointerPending = TRUE;
+      mTouching = FALSE;
+      Gesture = TouchNavigationKey (mStart, mLast);
+      if (!mSuppressGesture && (mKey.ScanCode == SCAN_NULL) && (mKey.UnicodeChar == CHAR_NULL)) {
+        mKey = Gesture;
+        if ((Gesture.ScanCode != SCAN_NULL) || (Gesture.UnicodeChar != CHAR_NULL)) {
+          NotifyGesture (Gesture);
+        }
+      }
+    }
+    mSuppressGesture = FALSE;
+  }
+}
+
+STATIC VOID EFIAPI
+NotifyWait (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  if ((Context != NULL) ? mPointerPending : (mKey.ScanCode != SCAN_NULL || mKey.UnicodeChar != CHAR_NULL)) {
+    gBS->SignalEvent (Event);
+  }
+}
+
+STATIC EFI_STATUS EFIAPI
+ResetPointer (
+  IN EFI_ABSOLUTE_POINTER_PROTOCOL  *This,
+  IN BOOLEAN                        ExtendedVerification
+  )
+{
+  EFI_TPL Tpl = gBS->RaiseTPL (TPL_NOTIFY);
+  mPointerPending = FALSE;
+  gBS->RestoreTPL (Tpl);
+  return EFI_SUCCESS;
+}
+
+STATIC EFI_STATUS EFIAPI
+GetPointer (
+  IN EFI_ABSOLUTE_POINTER_PROTOCOL  *This,
+  OUT EFI_ABSOLUTE_POINTER_STATE    *State
+  )
+{
+  EFI_STATUS Status;
+  EFI_TPL    Tpl;
+
+  if (State == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  Tpl = gBS->RaiseTPL (TPL_NOTIFY);
+  Status = EFI_NOT_READY;
+  if (mPointerPending) {
+    *State = mState;
+    mPointerPending = FALSE;
+    Status = EFI_SUCCESS;
+  }
+  gBS->RestoreTPL (Tpl);
+  return Status;
+}
+
+STATIC EFI_STATUS EFIAPI
+ResetKeyboard (
+  IN EFI_SIMPLE_TEXT_INPUT_PROTOCOL  *This,
+  IN BOOLEAN                         ExtendedVerification
+  )
+{
+  EFI_TPL Tpl = gBS->RaiseTPL (TPL_NOTIFY);
+  mKey.ScanCode = SCAN_NULL;
+  mKey.UnicodeChar = CHAR_NULL;
+  gBS->RestoreTPL (Tpl);
+  return EFI_SUCCESS;
+}
+
+STATIC EFI_STATUS EFIAPI
+ReadKey (
+  IN EFI_SIMPLE_TEXT_INPUT_PROTOCOL  *This,
+  OUT EFI_INPUT_KEY                  *Key
+  )
+{
+  EFI_STATUS Status;
+  EFI_TPL    Tpl;
+
+  if (Key == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  Status = EFI_NOT_READY;
+  Tpl = gBS->RaiseTPL (TPL_NOTIFY);
+  if ((mKey.ScanCode != SCAN_NULL) || (mKey.UnicodeChar != CHAR_NULL)) {
+    *Key = mKey;
+    mKey.ScanCode = SCAN_NULL;
+    mKey.UnicodeChar = CHAR_NULL;
+    Status = EFI_SUCCESS;
+  }
+  gBS->RestoreTPL (Tpl);
+  return Status;
+}
+
+STATIC EFI_STATUS EFIAPI
+ResetKeyboardEx (
+  IN EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL  *This,
+  IN BOOLEAN                            ExtendedVerification
+  )
+{
+  return ResetKeyboard (NULL, ExtendedVerification);
+}
+
+STATIC EFI_STATUS EFIAPI
+ReadKeyEx (
+  IN EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL  *This,
+  OUT EFI_KEY_DATA                     *KeyData
+  )
+{
+  if (KeyData == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  KeyData->KeyState.KeyShiftState = EFI_SHIFT_STATE_VALID;
+  KeyData->KeyState.KeyToggleState = EFI_TOGGLE_STATE_VALID;
+  return ReadKey (NULL, &KeyData->Key);
+}
+
+STATIC EFI_STATUS EFIAPI
+SetKeyState (
+  IN EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL  *This,
+  IN EFI_KEY_TOGGLE_STATE               *State
+  )
+{
+  return EFI_UNSUPPORTED;
+}
+
+STATIC EFI_STATUS EFIAPI
+RegisterGesture (
+  IN EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL  *This,
+  IN EFI_KEY_DATA                      *KeyData,
+  IN EFI_KEY_NOTIFY_FUNCTION           Notify,
+  OUT VOID                             **Handle
+  )
+{
+  UINTN    Index;
+  UINTN    FreeIndex;
+  EFI_TPL  Tpl;
+
+  if ((KeyData == NULL) || (Notify == NULL) || (Handle == NULL)) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  FreeIndex = ARRAY_SIZE (mNotifications);
+  Tpl = gBS->RaiseTPL (TPL_NOTIFY);
+  for (Index = 0; Index < ARRAY_SIZE (mNotifications); Index++) {
+    if ((mNotifications[Index].Notify == Notify) &&
+        (mNotifications[Index].Data.Key.ScanCode == KeyData->Key.ScanCode) &&
+        (mNotifications[Index].Data.Key.UnicodeChar == KeyData->Key.UnicodeChar) &&
+        (mNotifications[Index].Data.KeyState.KeyShiftState == KeyData->KeyState.KeyShiftState) &&
+        (mNotifications[Index].Data.KeyState.KeyToggleState == KeyData->KeyState.KeyToggleState)) {
+      FreeIndex = Index;
+      break;
+    }
+    if ((mNotifications[Index].Notify == NULL) && (FreeIndex == ARRAY_SIZE (mNotifications))) {
+      FreeIndex = Index;
+    }
+  }
+
+  if (FreeIndex == ARRAY_SIZE (mNotifications)) {
+    gBS->RestoreTPL (Tpl);
+    return EFI_OUT_OF_RESOURCES;
+  }
+  mNotifications[FreeIndex].Data = *KeyData;
+  mNotifications[FreeIndex].Notify = Notify;
+  *Handle = &mNotifications[FreeIndex];
+  gBS->RestoreTPL (Tpl);
+  return EFI_SUCCESS;
+}
+
+STATIC EFI_STATUS EFIAPI
+UnregisterGesture (
+  IN EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *This,
+  IN VOID                             *Handle
+  )
+{
+  UINTN    Index;
+  EFI_TPL  Tpl;
+
+  Tpl = gBS->RaiseTPL (TPL_NOTIFY);
+  for (Index = 0; Index < ARRAY_SIZE (mNotifications); Index++) {
+    if ((Handle == &mNotifications[Index]) && (mNotifications[Index].Notify != NULL)) {
+      mNotifications[Index].Notify = NULL;
+      gBS->RestoreTPL (Tpl);
+      return EFI_SUCCESS;
+    }
+  }
+  gBS->RestoreTPL (Tpl);
+  return EFI_INVALID_PARAMETER;
+}
+
+STATIC EFI_ABSOLUTE_POINTER_PROTOCOL mPointer = { ResetPointer, GetPointer, NULL, &mMode };
+STATIC EFI_SIMPLE_TEXT_INPUT_PROTOCOL mKeyboard = { ResetKeyboard, ReadKey, NULL };
+STATIC EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL mKeyboardEx = {
+  ResetKeyboardEx, ReadKeyEx, NULL, SetKeyState, RegisterGesture, UnregisterGesture
+};
+
+EFI_STATUS EFIAPI
+GoyaveTouchInitialize (
+  IN EFI_HANDLE        ImageHandle,
+  IN EFI_SYSTEM_TABLE  *SystemTable
+  )
+{
+  EFI_STATUS  Status;
+  EFI_HANDLE  Handle;
+  UINT8       Data[2];
+  UINT32      Clock;
+  UINT32      Control;
+  UINT32      Divider0;
+  UINT32      Divider1;
+
+  Status = gBS->LocateProtocol (&gSprdGpioProtocolGuid, NULL, (VOID **)&mGpio);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Clock = MmioRead32 (GR_GEN0);
+  MmioOr32 (GR_GEN0, GEN0_I2C1_EN);
+  Control = MmioRead32 (I2C1_BASE + I2C_CTL);
+  Divider0 = MmioRead32 (I2C1_BASE + I2C_CLKD0);
+  Divider1 = MmioRead32 (I2C1_BASE + I2C_CLKD1);
+  MmioWrite32 (I2C1_BASE + I2C_CTL, 0);
+  MmioWrite32 (I2C1_BASE + I2C_CLKD0, ARM_CLK_26M / (4 * 100000) - 1);
+  MmioWrite32 (I2C1_BASE + I2C_CLKD1, 0);
+  MmioWrite32 (I2C1_BASE + I2C_CMD, I2C_CMD_INT_ACK);
+  MmioWrite32 (I2C1_BASE + I2C_CTL, I2CCTL_EN | I2CCTL_IE);
+
+  if (!EFI_ERROR (TouchTransfer (BT532_ADDR, 0x12, Data, 2)) &&
+      ((Data[0] | Data[1]) != 0) && ((Data[0] & Data[1]) != 0xff) &&
+      !EFI_ERROR (TouchTransfer (BT532_ADDR, 0x10, Data, 2)) &&
+      (Data[1] == 0) && ((Data[0] == 0) || (Data[0] == 2))) {
+    mAddress = BT532_ADDR;
+    mBtMode = Data[0];
+  } else if (!EFI_ERROR (TouchTransfer (MMS_ADDR, 0xe1, Data, 2)) &&
+             ((Data[0] | Data[1]) != 0) && ((Data[0] & Data[1]) != 0xff)) {
+    mAddress = MMS_ADDR;
+  } else {
+    DEBUG ((DEBUG_WARN, "Goyave touch: no initialized panel at the board's I2C addresses\n"));
+    Status = EFI_NOT_FOUND;
+    goto RestoreBus;
+  }
+
+  if (mGpio->SetDirection (TOUCH_IRQ_PIN, GPIO_INPUT) != 0) {
+    Status = EFI_DEVICE_ERROR;
+    goto RestoreBus;
+  }
+
+  Status = gBS->CreateEvent (EVT_NOTIFY_WAIT, TPL_NOTIFY, NotifyWait, &mPointer, &mPointer.WaitForInput);
+  if (!EFI_ERROR (Status)) {
+    Status = gBS->CreateEvent (EVT_NOTIFY_WAIT, TPL_NOTIFY, NotifyWait, NULL, &mKeyboard.WaitForKey);
+  }
+  if (!EFI_ERROR (Status)) {
+    Status = gBS->CreateEvent (EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK, PollTouch, NULL, &mPollEvent);
+  }
+  if (!EFI_ERROR (Status)) {
+    Status = gBS->SetTimer (mPollEvent, TimerPeriodic, 300000); // 30 ms
+  }
+  if (!EFI_ERROR (Status)) {
+    mKeyboardEx.WaitForKeyEx = mKeyboard.WaitForKey;
+    Handle = NULL;
+    Status = gBS->InstallMultipleProtocolInterfaces (
+                    &Handle, &gEfiDevicePathProtocolGuid, &mPath,
+                    &gEfiAbsolutePointerProtocolGuid, &mPointer,
+                    &gEfiSimpleTextInProtocolGuid, &mKeyboard,
+                    &gEfiSimpleTextInputExProtocolGuid, &mKeyboardEx, NULL
+                    );
+  }
+  if (!EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_INFO, "Goyave touch: ready at I2C address 0x%x\n", mAddress));
+    return EFI_SUCCESS;
+  }
+
+  if (mPollEvent != NULL) {
+    gBS->CloseEvent (mPollEvent);
+  }
+  if (mKeyboard.WaitForKey != NULL) {
+    gBS->CloseEvent (mKeyboard.WaitForKey);
+  }
+  if (mPointer.WaitForInput != NULL) {
+    gBS->CloseEvent (mPointer.WaitForInput);
+  }
+
+RestoreBus:
+  MmioWrite32 (I2C1_BASE + I2C_CTL, 0);
+  MmioWrite32 (I2C1_BASE + I2C_CLKD0, Divider0);
+  MmioWrite32 (I2C1_BASE + I2C_CLKD1, Divider1);
+  MmioWrite32 (I2C1_BASE + I2C_CTL, Control);
+  if ((Clock & GEN0_I2C1_EN) == 0) {
+    MmioAnd32 (GR_GEN0, ~GEN0_I2C1_EN);
+  }
+  return Status;
+}

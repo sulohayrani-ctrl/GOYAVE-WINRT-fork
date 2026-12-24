@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+
+[Defines]
+  INF_VERSION  = 0x00010005
+  BASE_NAME    = SprdTimerDxe
+  FILE_GUID    = 57957dc5-50a2-4a9e-a6b5-9e0299a29533
+  MODULE_TYPE  = DXE_DRIVER
+  VERSION_STRING = 1.0
+  ENTRY_POINT  = SprdTimerInitialize
+
+[Sources]
+  SprdTimerDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  IoLib
+  PcdLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEfiTimerArchProtocolGuid
+  gHardwareInterrupt2ProtocolGuid
+
+[FixedPcd]
+  gEmbeddedTokenSpaceGuid.PcdTimerPeriod
+
+[Depex]
+  gHardwareInterrupt2ProtocolGuid

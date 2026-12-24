@@ -92,6 +92,8 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
 {0x40000000, 0x00400000, "AON/APB Peripherals", AddDev, MMAP_IO, UNCACHEABLE, MmIO, DEVICE},
 {0x70000000, 0x01400000, "APB Peripherals", AddDev, MMAP_IO, UNCACHEABLE, MmIO, DEVICE},
 
+{0x71700000, 0x00001000, "AP interrupt controller 3", AddDev, MMAP_IO, UNCACHEABLE, MmIO, DEVICE},
+
 //------------- Terminator for MMU ----------
 {0, 0, "Terminator", 0, 0, 0, 0, 0}
 

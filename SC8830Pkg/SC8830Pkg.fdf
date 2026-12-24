@@ -115,7 +115,11 @@ READ_LOCK_STATUS   = TRUE
   INF MdeModulePkg/Universal/SerialDxe/SerialDxe.inf
 
   INF ArmPkg/Drivers/ArmGic/ArmGicDxe.inf
+!if $(SPRD_EVENT_TIMER) == TRUE
+  INF SC8830Pkg/Drivers/SprdTimerDxe/SprdTimerDxe.inf
+!else
   INF ArmPkg/Drivers/TimerDxe/TimerDxe.inf
+!endif
 
   INF MdeModulePkg/Universal/WatchdogTimerDxe/WatchdogTimer.inf
 
@@ -128,6 +132,9 @@ READ_LOCK_STATUS   = TRUE
   INF SC8830Pkg/Drivers/SprdClockDxe/SprdClockDxe.inf
   INF SC8830Pkg/Drivers/SprdDmaDxe/SprdDmaDxe.inf
   INF SC8830Pkg/Drivers/SprdI2CDxe/SprdI2CDxe.inf
+!if $(GOYAVE_TOUCH) == TRUE
+  INF SC8830Pkg/Drivers/GoyaveTouchDxe/GoyaveTouchDxe.inf
+!endif
 
   #
   # Buttons
@@ -185,7 +192,11 @@ READ_LOCK_STATUS   = TRUE
   # ACPI Support
   #
   INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
+!if $(EXPERIMENTAL_ACPI) == TRUE
+  INF SC8830Pkg/Drivers/GoyaveAcpiDxe/GoyaveAcpiDxe.inf
+!else
   INF MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
+!endif
   INF MdeModulePkg/Universal/Acpi/BootGraphicsResourceTableDxe/BootGraphicsResourceTableDxe.inf
 
   #
