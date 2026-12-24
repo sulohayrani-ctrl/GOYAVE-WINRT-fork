@@ -7,8 +7,19 @@ typedef struct {
   UINT32 DisplayControl;
   UINT32 LayerControl;
   UINT32 LayerAlpha;
+  UINT32 InitialShadow;
   GOYAVE_BGRX_RESULT Result;
 } GOYAVE_DISPC_STATE;
+
+BOOLEAN
+DispcSelectBuffers (
+  IN UINT32 ReservedBase,
+  IN UINT32 Width,
+  IN UINT32 Height,
+  OUT UINT32 *StockBase,
+  OUT UINT32 *BgrxBase,
+  IN OUT GOYAVE_FRAMEBUFFER_HANDOFF *Display
+  );
 
 EFI_STATUS
 DispcEnableBgrx (

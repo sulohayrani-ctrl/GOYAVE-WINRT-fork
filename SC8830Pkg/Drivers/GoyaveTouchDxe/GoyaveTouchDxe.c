@@ -22,10 +22,13 @@
 #define TOUCH_IRQ_PIN 82U
 #define BT532_ADDR    0x20U
 #define MMS_ADDR      0x48U
+#define MIP_RESOLUTION 0x0110U
+#define MIP_PACKET     0x0210U
 
 STATIC SPRD_GPIO                   *mGpio;
 STATIC UINT8                       mAddress;
 STATIC UINT8                       mMelfasId;
+STATIC BOOLEAN                     mMms449;
 STATIC UINTN                       mBtMode;
 STATIC EFI_EVENT                   mPollEvent;
 STATIC TOUCH_POINT                 mStart;
@@ -83,6 +86,26 @@ I2cCommand (
 }
 
 STATIC EFI_STATUS
+ReadI2cBytes (
+  IN UINT8 Address,
+  OUT UINT8 *Data,
+  IN UINTN Size
+  )
+{
+  EFI_STATUS Status = I2cCommand ((Address << 9) | BIT8 | I2C_CMD_START | I2C_CMD_WRITE, NULL);
+  for (UINTN Index = 0; (Index < Size) && !EFI_ERROR (Status); Index++) {
+    Status = I2cCommand (
+               I2C_CMD_READ | ((Index + 1 == Size) ? I2C_CMD_STOP | I2C_CMD_TX_ACK : 0),
+               &Data[Index]
+               );
+  }
+  if (EFI_ERROR (Status)) {
+    I2cCommand (I2C_CMD_STOP, NULL);
+  }
+  return Status;
+}
+
+STATIC EFI_STATUS
 TouchTransfer (
   IN UINT8   Address,
   IN UINT16  Register,
@@ -91,13 +114,15 @@ TouchTransfer (
   )
 {
   EFI_STATUS  Status;
-  UINTN       Index;
   BOOLEAN     WideRegister;
+  BOOLEAN     MipRegister;
 
   WideRegister = (Address == BT532_ADDR);
+  MipRegister = (Address == MMS_ADDR) && (Register > 0xff);
   Status = I2cCommand ((Address << 9) | I2C_CMD_START | I2C_CMD_WRITE, NULL);
   if (!EFI_ERROR (Status)) {
-    Status = I2cCommand (((Register & 0xffU) << 8) | I2C_CMD_WRITE, NULL);
+    Status = I2cCommand ((MipRegister ? (Register & 0xff00U) : ((Register & 0xffU) << 8)) |
+                         I2C_CMD_WRITE, NULL);
   }
   if (WideRegister && !EFI_ERROR (Status)) {
     // Zinitix uses a separate read transaction after writing its LE register.
@@ -106,14 +131,12 @@ TouchTransfer (
       MicroSecondDelay (50);
     }
   }
+  if (MipRegister && !EFI_ERROR (Status)) {
+    // MMS449 uses bank then register, followed by a repeated start.
+    Status = I2cCommand (((Register & 0xffU) << 8) | I2C_CMD_WRITE, NULL);
+  }
   if ((Size != 0) && !EFI_ERROR (Status)) {
-    Status = I2cCommand ((Address << 9) | BIT8 | I2C_CMD_START | I2C_CMD_WRITE, NULL);
-    for (Index = 0; (Index < Size) && !EFI_ERROR (Status); Index++) {
-      Status = I2cCommand (
-                 I2C_CMD_READ | ((Index + 1 == Size) ? I2C_CMD_STOP | I2C_CMD_TX_ACK : 0),
-                 &Data[Index]
-                 );
-    }
+    return ReadI2cBytes (Address, Data, Size);
   }
   if (EFI_ERROR (Status)) {
     I2cCommand (I2C_CMD_STOP, NULL);
@@ -137,6 +160,22 @@ ReadTouch (
       return TouchCancel;
     }
     return DecodeBt532 (Data, Size, mBtMode, Point);
+  }
+
+  if (mMms449) {
+    UINT8 Packet[128];
+    // Follow the vendor sequence: read header and first record together,
+    // then continue from the device's current read position.
+    if (EFI_ERROR (TouchTransfer (MMS_ADDR, MIP_PACKET, Packet, 7))) {
+      mMelfasId = 0;
+      return TouchCancel;
+    }
+    Size = Packet[0] & 0x7f;
+    if (Size > 6 && EFI_ERROR (ReadI2cBytes (MMS_ADDR, Packet + 7, Size - 6))) {
+      mMelfasId = 0;
+      return TouchCancel;
+    }
+    return DecodeMms449 (Packet[0], Packet + 1, Size, &mMelfasId, Point);
   }
 
   if (EFI_ERROR (TouchTransfer (mAddress, 0x0f, &Size, 1))) {
@@ -200,6 +239,9 @@ PollTouch (
   } else if (Report == TouchCancel) {
     mSuppressGesture = TRUE;
     if (mTouching) {
+      // Move the canceled release outside the tap targets.
+      mState.CurrentX = TOUCH_MAX_X;
+      mState.CurrentY = TOUCH_MAX_Y;
       mState.ActiveButtons = 0;
       mPointerPending = TRUE;
       mTouching = FALSE;
@@ -434,7 +476,18 @@ RestoreTouchBus (
 STATIC BOOLEAN
 ProbeMelfas (VOID)
 {
+  UINT8 Geometry[7];
   UINT8 Version[2];
+  if (!EFI_ERROR (TouchTransfer (MMS_ADDR, MIP_RESOLUTION, Geometry, sizeof (Geometry)))) {
+    UINT16 Width = Geometry[0] | (Geometry[1] << 8);
+    UINT16 Height = Geometry[2] | (Geometry[3] << 8);
+    if ((Width == TOUCH_MAX_X || Width == TOUCH_MAX_X + 1) &&
+        (Height == TOUCH_MAX_Y || Height == TOUCH_MAX_Y + 1) &&
+        Geometry[4] != 0 && Geometry[4] < 128 && Geometry[5] != 0 && Geometry[5] < 128) {
+      mMms449 = TRUE;
+      return TRUE;
+    }
+  }
   return !EFI_ERROR (TouchTransfer (MMS_ADDR, 0xe1, Version, sizeof (Version))) &&
          ((Version[0] | Version[1]) != 0) && ((Version[0] & Version[1]) != 0xff);
 }

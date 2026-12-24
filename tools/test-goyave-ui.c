@@ -79,6 +79,24 @@ static void TestReports (void) {
   assert (Key.ScanCode == SCAN_NULL && Key.UnicodeChar == CHAR_NULL);
 }
 
+static void TestMms449 (void) {
+  UINT8 Report[12] = { 0xc1, 0x12, 0x23, 0x34, 7, 12 };
+  UINT8 Id = 0;
+  TOUCH_POINT Point;
+  assert (DecodeMms449 (6, Report, 6, &Id, &Point) == TouchContact);
+  assert (Id == 1 && Point.X == 0x223 && Point.Y == 0x134);
+  Report[0] = 0x81;
+  assert (DecodeMms449 (6, Report, 6, &Id, &Point) == TouchNoReport && Id == 1);
+  Report[0] = 0x41;
+  assert (DecodeMms449 (6, Report, 6, &Id, &Point) == TouchRelease && Id == 0);
+  Report[0] = 0xc1;
+  Report[6] = 0xc2;
+  assert (DecodeMms449 (12, Report, 12, &Id, &Point) == TouchCancel);
+  assert (DecodeMms449 (0x86, Report, 6, &Id, &Point) == TouchCancel);
+  assert (DecodeMms449 (7, Report, 7, &Id, &Point) == TouchCancel);
+  assert (DecodeMms449 (6, Report, 0, &Id, &Point) == TouchCancel);
+}
+
 static void TestFramebuffer (void) {
   // Last row is a guard: scrolling down must not read or write past row 2.
   UINT16 Pixels[16] = { 1,2,3,4, 5,6,7,8, 9,10,11,12, 0x1111,0x2222,0x3333,0x4444 };
@@ -130,6 +148,7 @@ static void TestBgrx (void) {
 
 int main (void) {
   TestReports ();
+  TestMms449 ();
   TestFramebuffer ();
   TestBgrx ();
   return 0;

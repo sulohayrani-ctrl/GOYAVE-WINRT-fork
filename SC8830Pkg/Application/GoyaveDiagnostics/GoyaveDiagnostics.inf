@@ -18,11 +18,13 @@
 
 [Packages]
   MdePkg/MdePkg.dec
+  ArmPkg/ArmPkg.dec
   MdeModulePkg/MdeModulePkg.dec
   SC8830Pkg/SC8830Pkg.dec
 
 [LibraryClasses]
   BaseLib
+  ArmLib
   CacheMaintenanceLib
   DevicePathLib
   PrintLib

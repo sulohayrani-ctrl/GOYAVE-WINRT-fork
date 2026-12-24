@@ -53,6 +53,57 @@ ApplyMode (
   return FALSE;
 }
 
+BOOLEAN
+DispcSelectBuffers (
+  IN UINT32 ReservedBase,
+  IN UINT32 Width,
+  IN UINT32 Height,
+  OUT UINT32 *StockBase,
+  OUT UINT32 *BgrxBase,
+  IN OUT GOYAVE_FRAMEBUFFER_HANDOFF *Display
+  )
+{
+  UINT32 Programmed = MmioRead32 (OSD_BASE_ADDR);
+  UINT32 Shadow = MmioRead32 (SHADOW_OSD_BASE);
+  UINT32 Ctrl = MmioRead32 (OSD_CTRL);
+  UINT32 ReserveEnd = ReservedBase + GOYAVE_DISPLAY_RESERVE_SIZE;
+  UINT32 StockBytes = Width * Height * 2;
+  UINT32 BgrxBytes = Width * Height * 4;
+  UINT32 Candidate = ReservedBase + GOYAVE_BGRX_OFFSET;
+
+  Display->ProgrammedBase = Programmed;
+  Display->ShadowBase = Shadow;
+  // Some bootloaders leave the shadow address zero until the first DPI
+  // update. The mode switch still has to verify the new active address.
+  if ((Programmed < ReservedBase) || (Programmed > ReserveEnd - StockBytes) ||
+      ((Programmed & 3) != 0) || ((Shadow != 0) && (Shadow != Programmed))) {
+    Display->BgrxResult = GoyaveBgrxAddress;
+    return FALSE;
+  }
+  if ((Ctrl & (OSD_FORMAT_MASK | OSD_ENABLE)) != (OSD_RGB565 | OSD_ENABLE)) {
+    Display->BgrxResult = GoyaveBgrxLayer;
+    return FALSE;
+  }
+  if ((MmioRead32 (OSD_SIZE) != ((Height << 16) | Width)) ||
+      (MmioRead32 (OSD_PITCH) != Width)) {
+    Display->BgrxResult = GoyaveBgrxGeometry;
+    return FALSE;
+  }
+  if (Candidate < Programmed + StockBytes && Programmed < Candidate + BgrxBytes) {
+    Candidate = (Programmed + StockBytes + 63U) & ~63U;
+    if (Candidate > ReserveEnd - BgrxBytes) {
+      Candidate = ReservedBase;
+      if (Candidate + BgrxBytes > Programmed) {
+        Display->BgrxResult = GoyaveBgrxAddress;
+        return FALSE;
+      }
+    }
+  }
+  *StockBase = Programmed;
+  *BgrxBase = Candidate;
+  return TRUE;
+}
+
 EFI_STATUS
 DispcEnableBgrx (
   IN UINT32  StockBase,
@@ -64,6 +115,7 @@ DispcEnableBgrx (
 {
   UINT32 Ctrl;
   UINT32 Dpi;
+  UINT32 Shadow;
 
   Ctrl = MmioRead32 (DISPC_CTRL);
   Dpi = MmioRead32 (DPI_CTRL);
@@ -73,7 +125,8 @@ DispcEnableBgrx (
     Stock->Result = GoyaveBgrxPipeline;
     return EFI_UNSUPPORTED;
   }
-  if ((MmioRead32 (OSD_BASE_ADDR) != StockBase) || (MmioRead32 (SHADOW_OSD_BASE) != StockBase)) {
+  Shadow = MmioRead32 (SHADOW_OSD_BASE);
+  if ((MmioRead32 (OSD_BASE_ADDR) != StockBase) || ((Shadow != 0) && (Shadow != StockBase))) {
     Stock->Result = GoyaveBgrxAddress;
     return EFI_UNSUPPORTED;
   }
@@ -88,6 +141,7 @@ DispcEnableBgrx (
     return EFI_UNSUPPORTED;
   }
   Stock->DisplayControl = Ctrl;
+  Stock->InitialShadow = Shadow;
   Stock->LayerAlpha = MmioRead32 (OSD_ALPHA);
   // Match the vendor 32-bit scanout expansion setting.
   MmioWrite32 (DISPC_CTRL, Ctrl & ~(BIT16 | BIT17));
@@ -117,5 +171,11 @@ DispcRestoreRgb565 (
 {
   MmioWrite32 (DISPC_CTRL, Stock->DisplayControl);
   MmioWrite32 (OSD_ALPHA, Stock->LayerAlpha);
-  return ApplyMode (Stock->LayerControl, StockBase);
+  if (ApplyMode (Stock->LayerControl, StockBase)) {
+    return TRUE;
+  }
+  // An unimplemented shadow register must not disable the stock 565 GOP
+  // after a failed experiment. Require all programmed values restored.
+  return Stock->InitialShadow == 0 && MmioRead32 (SHADOW_OSD_BASE) == 0 &&
+         MmioRead32 (OSD_BASE_ADDR) == StockBase && MmioRead32 (OSD_CTRL) == Stock->LayerControl;
 }

@@ -78,8 +78,10 @@ WriteText (IN UINT8 *Buffer, IN UINTN Count, IN UINT16 Color)
 #if defined(GOYAVE_DXE_CORE_TRACE) || defined(GOYAVE_CPU_DXE_TRACE)
   Display = ((Hob != NULL) && (GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (*Display))) ?
             GET_GUID_HOB_DATA (Hob) : NULL;
+  if ((Display != NULL) && Display->GraphicsOwnsDisplay && (Display->ActiveBase != 0)) {
+    Base = (UINT8 *)(UINTN)Display->ActiveBase;
+  }
   if ((Display != NULL) && Display->Bgrx) {
-    Base += GOYAVE_BGRX_OFFSET;
     PixelBytes = 4;
     RowBytes *= 2;
     PixelColor = (Color == FB_RGB565_YELLOW) ? 0x00ffff00 : 0x00ffffff;

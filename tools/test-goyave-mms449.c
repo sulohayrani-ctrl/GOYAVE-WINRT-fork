@@ -1,0 +1,46 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+#include <assert.h>
+#include "../SC8830Pkg/Drivers/GoyaveTouchDxe/GoyaveTouchDxe.c"
+static UINT32 Commands[64];
+static UINTN CommandCount;
+static UINTN DataIndex;
+static UINT32 Reply;
+static const UINT8 Replies[] = {
+  0x00, 0x04, 0x58, 0x02, 16, 10, 0,             // 1024x600 capability
+  12, 0xc1, 0x12, 0x23, 0x34, 7, 12,              // packet + screen contact
+  0x81, 0, 0, 0, 0, 0,                            // continuation: capacitive key
+  6, 0x41, 0x12, 0x23, 0x34, 7, 12                // one release
+};
+UINT32 EFIAPI MmioRead32 (UINTN Address) {
+  return Address == I2C1_BASE + I2C_CTL ? I2CCTL_INT : Reply;
+}
+UINT32 EFIAPI MmioWrite32 (UINTN Address, UINT32 Value) {
+  assert (Address == I2C1_BASE + I2C_CMD);
+  if (Value & I2C_CMD_INT_ACK) {
+    return Value;
+  }
+  assert (CommandCount < 64);
+  Commands[CommandCount++] = Value;
+  Reply = 0;
+  if (Value & I2C_CMD_READ) {
+    assert (DataIndex < sizeof (Replies));
+    Reply = (UINT32)Replies[DataIndex++] << 8;
+  }
+  return Value;
+}
+UINTN EFIAPI MicroSecondDelay (UINTN Delay) { assert (0); return Delay; }
+int main (void) {
+  TOUCH_POINT Point;
+  assert (ProbeMelfas () && mMms449);
+  assert (Commands[1] == (0x0100 | I2C_CMD_WRITE));
+  assert (Commands[2] == (0x1000 | I2C_CMD_WRITE));
+  assert (CommandCount == 11);
+  mAddress = MMS_ADDR;
+  assert (ReadTouch (&Point) == TouchContact && Point.X == 0x223 && Point.Y == 0x134);
+  assert (Commands[12] == (0x0200 | I2C_CMD_WRITE));
+  assert (Commands[13] == (0x1000 | I2C_CMD_WRITE));
+  assert (Commands[22] == ((MMS_ADDR << 9) | BIT8 | I2C_CMD_START | I2C_CMD_WRITE));
+  assert (ReadTouch (&Point) == TouchRelease);
+  assert (DataIndex == sizeof (Replies));
+  return 0;
+}

@@ -18,6 +18,9 @@ typedef struct {
   BOOLEAN GraphicsOwnsDisplay;
   BOOLEAN Bgrx;
   UINT8 BgrxResult;
+  UINT32 ActiveBase;
+  UINT32 ProgrammedBase;
+  UINT32 ShadowBase;
 } GOYAVE_FRAMEBUFFER_HANDOFF;
 
 // Separate scanout inside the first DT display reservation. Preserve the

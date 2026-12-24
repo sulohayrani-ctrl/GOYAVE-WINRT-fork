@@ -38,6 +38,15 @@ DecodeMelfas (
   OUT TOUCH_POINT  *Point
   );
 
+TOUCH_REPORT
+DecodeMms449 (
+  IN UINT8         Header,
+  IN CONST UINT8   *Data,
+  IN UINTN         Size,
+  IN OUT UINT8     *ActiveId,
+  OUT TOUCH_POINT  *Point
+  );
+
 EFI_INPUT_KEY
 TouchNavigationKey (
   IN TOUCH_POINT  Start,

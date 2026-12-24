@@ -146,3 +146,57 @@ TouchNavigationKey (
 
   return Key;
 }
+
+/**
+  MIP event records as used by the vendor MMS449 driver. The packet header
+  specifies the payload length and whether this is an alert. Firmware does
+  not reset or update the controller in response to alerts.
+**/
+TOUCH_REPORT
+DecodeMms449 (
+  IN UINT8         Header,
+  IN CONST UINT8   *Data,
+  IN UINTN         Size,
+  IN OUT UINT8     *ActiveId,
+  OUT TOUCH_POINT  *Point
+  )
+{
+  TOUCH_REPORT Result = TouchNoReport;
+
+  if ((Header & BIT7) != 0 || Size != (Header & 0x7f) ||
+      (Size > 60) || (Size % 6 != 0)) {
+    *ActiveId = 0;
+    return TouchCancel;
+  }
+
+  for (UINTN Offset = 0; Offset < Size; Offset += 6) {
+    UINT8 Flags = Data[Offset];
+    UINT8 Id = Flags & 0x0f;
+    // In MIP, bit 6 is SET for screen contacts (unlike legacy MMS).
+    if ((Flags & BIT6) == 0) {
+      continue;
+    }
+    if (Id == 0 || Id > 10 || (*ActiveId != 0 && *ActiveId != Id)) {
+      *ActiveId = 0;
+      return TouchCancel;
+    }
+    if ((Flags & BIT7) == 0) {
+      *ActiveId = 0;
+      Result = TouchRelease;
+      continue;
+    }
+
+    UINT16 X = Data[Offset + 2] | ((Data[Offset + 1] & 0x0f) << 8);
+    UINT16 Y = Data[Offset + 3] | ((Data[Offset + 1] & 0xf0) << 4);
+    if (X > TOUCH_MAX_X + 1 || Y > TOUCH_MAX_Y + 1) {
+      *ActiveId = 0;
+      return TouchCancel;
+    }
+    Point->X = MIN (X, TOUCH_MAX_X);
+    Point->Y = MIN (Y, TOUCH_MAX_Y);
+    *ActiveId = Id;
+    Result = TouchContact;
+  }
+
+  return Result;
+}

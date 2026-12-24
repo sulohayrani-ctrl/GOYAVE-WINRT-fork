@@ -14,6 +14,7 @@ static UINT32 Registers[64];
 static UINTN Writes;
 static UINTN Delays;
 static BOOLEAN RejectBgrx;
+static BOOLEAN NoShadow;
 
 UINT32 EFIAPI MmioRead32 (UINTN Address) {
   assert (Address >= BASE && Address < BASE + sizeof (Registers));
@@ -30,7 +31,7 @@ UINT32 EFIAPI MmioWrite32 (UINTN Address, UINT32 Value) {
 UINT32 EFIAPI MmioOr32 (UINTN Address, UINT32 Bits) {
   UINT32 Value = MmioWrite32 (Address, MmioRead32 (Address) | Bits);
   assert (Address == BASE + 0x80);
-  if (!RejectBgrx || Registers[0x44 / 4] == STOCK) {
+  if (!NoShadow && (!RejectBgrx || Registers[0x44 / 4] == STOCK)) {
     Registers[0xe4 / 4] = Registers[0x44 / 4];
     Registers[0xe0 / 4] = Registers[0x40 / 4];
   }
@@ -57,6 +58,19 @@ static void StartStock (void) {
 
 int main (void) {
   GOYAVE_DISPC_STATE Previous;
+  GOYAVE_FRAMEBUFFER_HANDOFF Display = {0};
+  UINT32 StockBase;
+  UINT32 BgrxBase;
+
+  StartStock ();
+  Registers[0x44 / 4] = BGRX;
+  Registers[0xe4 / 4] = BGRX;
+  assert (DispcSelectBuffers (STOCK, 1024, 600, &StockBase, &BgrxBase, &Display));
+  assert (StockBase == BGRX && BgrxBase >= BGRX + 1024 * 600 * 2);
+  assert (BgrxBase + 1024 * 600 * 4 <= STOCK + GOYAVE_DISPLAY_RESERVE_SIZE);
+  Registers[0xe4 / 4] = STOCK;
+  assert (!DispcSelectBuffers (STOCK, 1024, 600, &StockBase, &BgrxBase, &Display));
+  assert (Display.BgrxResult == GoyaveBgrxAddress && Writes == 0);
 
   StartStock ();
   Registers[0x4c / 4] = 800;
@@ -79,5 +93,11 @@ int main (void) {
   assert (Previous.Result == GoyaveBgrxTimeout && Registers[0x54 / 4] == 0x77);
   assert (Delays == 500 && Registers[0x44 / 4] == STOCK && Registers[0xe4 / 4] == STOCK);
   assert (Registers[0] == (BIT16 | BIT4 | BIT0));
+  StartStock ();
+  NoShadow = TRUE;
+  Registers[0xe4 / 4] = 0;
+  assert (DispcSelectBuffers (STOCK, 1024, 600, &StockBase, &BgrxBase, &Display));
+  assert (DispcEnableBgrx (StockBase, BgrxBase, 1024, 600, &Previous) == EFI_TIMEOUT);
+  assert (Registers[0x44 / 4] == STOCK && Registers[0xe4 / 4] == 0);
   return 0;
 }

@@ -9,11 +9,15 @@ ChooseDiagnostic (
   IN CONST CHAR16 *Title,
   IN CONST CHAR16 *Hint,
   IN CONST CHAR16 *CONST *Items,
-  IN UINTN Count
+  IN UINTN Count,
+  IN BOOLEAN Grid
   );
 
 VOID
 WaitDiagnosticInput (VOID);
+
+VOID
+TestTouchTracking (IN EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop OPTIONAL);
 
 VOID
 TraceWindows (IN EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop OPTIONAL);

@@ -15,6 +15,7 @@
 #define MENU_GAP     8
 #define MENU_ROW     57
 #define MENU_ROWS    6
+#define GRID_ROW     106
 
 typedef struct {
   EFI_SIMPLE_TEXT_INPUT_PROTOCOL *Keys;
@@ -90,6 +91,29 @@ Text (
   }
 }
 
+typedef struct {
+  UINTN Left;
+  UINTN Top;
+  UINTN Right;
+  UINTN Bottom;
+} CARD;
+
+STATIC CARD
+CardBounds (IN UINTN Width, IN UINTN Item, IN BOOLEAN Grid)
+{
+  CARD Box = { MENU_X, MENU_TOP + Item * MENU_ROW, Width - MENU_X, 0 };
+  if (Grid) {
+    Box.Top = MENU_TOP + (Item / 2) * GRID_ROW;
+    if ((Item & 1) == 0) {
+      Box.Right = Width / 2 - MENU_GAP;
+    } else {
+      Box.Left = Width / 2 + MENU_GAP;
+    }
+  }
+  Box.Bottom = Box.Top + (Grid ? GRID_ROW : MENU_ROW) - MENU_GAP;
+  return Box;
+}
+
 STATIC EFI_STATUS
 DrawMenu (
   IN EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,
@@ -99,30 +123,33 @@ DrawMenu (
   IN CONST CHAR16 *CONST *Items,
   IN UINTN Count,
   IN UINTN First,
-  IN UINTN Selected
+  IN UINTN Selected,
+  IN BOOLEAN Grid
   )
 {
   UINTN Width = Gop->Mode->Info->HorizontalResolution;
   UINTN Height = Gop->Mode->Info->VerticalResolution;
-  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Background = { .Red = 14, .Green = 24, .Blue = 39 };
-  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Card = { .Red = 32, .Green = 52, .Blue = 80 };
-  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Active = { .Red = 28, .Green = 101, .Blue = 155 };
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Background = { .Red = 19, .Green = 19, .Blue = 19 };
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Header = { .Red = 18, .Green = 44, .Blue = 64 };
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Tile = { .Red = 54, .Green = 54, .Blue = 54 };
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Active = { .Red = 1, .Green = 109, .Blue = 159 };
 
   for (UINTN Index = 0; Index < Width * Height; Index++) {
-    Canvas[Index] = Background;
+    Canvas[Index] = Index < Width * 88 ? Header : Background;
   }
   Text (Canvas, Width, Height, MENU_X, 18, Title, 3);
   Text (Canvas, Width, Height, MENU_X, 64, Hint, 1);
   for (UINTN Row = 0; (Row < MENU_ROWS) && (First + Row < Count); Row++) {
-    UINTN Top = MENU_TOP + Row * MENU_ROW;
-    for (UINTN Y = Top; Y < Top + MENU_ROW - MENU_GAP; Y++) {
-      for (UINTN X = MENU_X; X < Width - MENU_X; X++) {
-        Canvas[Y * Width + X] = First + Row == Selected ? Active : Card;
+    CARD Box = CardBounds (Width, Row, Grid);
+    for (UINTN Y = Box.Top; Y < Box.Bottom; Y++) {
+      for (UINTN X = Box.Left; X < Box.Right; X++) {
+        Canvas[Y * Width + X] = (First + Row == Selected || Y < Box.Top + 3) ? Active : Tile;
       }
     }
-    Text (Canvas, Width, Height, MENU_X + 12, Top + 12, Items[First + Row], 2);
+    Text (Canvas, Width, Height, Box.Left + 14, Box.Top + (Grid ? 34 : 12), Items[First + Row],
+          Grid && Width < 800 ? 1 : 2);
   }
-  Text (Canvas, Width, Height, MENU_X, MENU_TOP + MENU_ROWS * MENU_ROW + 12,
+  Text (Canvas, Width, Height, MENU_X, MENU_TOP + (Grid ? 3 * GRID_ROW : MENU_ROWS * MENU_ROW) + 12,
         L"Tap an item  |  Volume moves  |  Home selects  |  Esc goes back", 1);
   return Gop->Blt (Gop, Canvas, EfiBltBufferToVideo, 0, 0, 0, 0, Width, Height, 0);
 }
@@ -134,7 +161,8 @@ TouchRow (
   IN UINTN Width,
   IN UINTN Height,
   IN UINTN First,
-  IN UINTN Count
+  IN UINTN Count,
+  IN BOOLEAN Grid
   )
 {
   UINT64 X;
@@ -147,12 +175,13 @@ TouchRow (
                  (UINT32)(Mode->AbsoluteMaxX - Mode->AbsoluteMinX));
   Y = DivU64x32 (MultU64x32 (State->CurrentY - Mode->AbsoluteMinY, (UINT32)(Height - 1)),
                  (UINT32)(Mode->AbsoluteMaxY - Mode->AbsoluteMinY));
-  if ((X < MENU_X) || (X >= Width - MENU_X) || (Y < MENU_TOP) ||
-      (Y >= MENU_TOP + MENU_ROW * MENU_ROWS) || ((Y - MENU_TOP) % MENU_ROW >= MENU_ROW - MENU_GAP)) {
-    return MAX_UINTN;
+  for (UINTN Row = 0; Row < MENU_ROWS && First + Row < Count; Row++) {
+    CARD Box = CardBounds (Width, Row, Grid);
+    if (X >= Box.Left && X < Box.Right && Y >= Box.Top && Y < Box.Bottom) {
+      return First + Row;
+    }
   }
-  UINTN Item = First + (UINTN)(Y - MENU_TOP) / MENU_ROW;
-  return Item < Count ? Item : MAX_UINTN;
+  return MAX_UINTN;
 }
 
 UINTN
@@ -161,7 +190,8 @@ ChooseDiagnostic (
   IN CONST CHAR16 *Title,
   IN CONST CHAR16 *Hint,
   IN CONST CHAR16 *CONST *Items,
-  IN UINTN Count
+  IN UINTN Count,
+  IN BOOLEAN Grid
   )
 {
   MENU_INPUT Input = FindInput ();
@@ -189,7 +219,7 @@ ChooseDiagnostic (
   while (Count != 0) {
     UINTN Event;
     if (Changed) {
-      if (Canvas != NULL && EFI_ERROR (DrawMenu (Gop, Canvas, Title, Hint, Items, Count, First, Selected))) {
+      if (Canvas != NULL && EFI_ERROR (DrawMenu (Gop, Canvas, Title, Hint, Items, Count, First, Selected, Grid))) {
         FreePool (Canvas);
         Canvas = NULL;
         Events[1] = NULL;
@@ -211,7 +241,7 @@ ChooseDiagnostic (
       if (EFI_ERROR (Input.Touch->GetState (Input.Touch, &State))) {
         continue;
       }
-      UINTN Item = TouchRow (Input.Touch->Mode, &State, Width, Height, First, Count);
+      UINTN Item = TouchRow (Input.Touch->Mode, &State, Width, Height, First, Count, Grid);
       if (State.ActiveButtons & EFI_ABSP_TouchActive) {
         if (!TouchDown) {
           Touched = Item;
@@ -270,5 +300,57 @@ WaitDiagnosticInput (VOID)
     if (!EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
       return;
     }
+  }
+}
+
+
+VOID
+TestTouchTracking (IN EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop OPTIONAL)
+{
+  MENU_INPUT Input = FindInput ();
+  EFI_ABSOLUTE_POINTER_STATE State;
+  EFI_EVENT Events[2];
+  UINTN Event;
+  EFI_INPUT_KEY Key;
+  UINTN Count = 0;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Dot = { .Green = 210, .Blue = 245 };
+
+  if ((Input.Touch == NULL) || (Gop == NULL) || (Gop->Mode == NULL) || (Gop->Mode->Info == NULL)) {
+    Print (L"No touch input or graphics protocol. Press Home to return.\n");
+    WaitDiagnosticInput ();
+    return;
+  }
+
+  Events[0] = Input.Keys->WaitForKey;
+  Events[1] = Input.Touch->WaitForInput;
+  Print (L"Touch the screen to draw. Home or Esc returns.\n");
+  while (!EFI_ERROR (gBS->WaitForEvent (2, Events, &Event))) {
+    if (Event == 0) {
+      if (!EFI_ERROR (Input.Keys->ReadKeyStroke (Input.Keys, &Key)) &&
+          ((Key.UnicodeChar == CHAR_CARRIAGE_RETURN) || (Key.ScanCode == SCAN_ESC))) {
+        return;
+      }
+      continue;
+    }
+    if (EFI_ERROR (Input.Touch->GetState (Input.Touch, &State))) {
+      continue;
+    }
+    EFI_ABSOLUTE_POINTER_MODE *Mode = Input.Touch->Mode;
+    if ((State.CurrentX < Mode->AbsoluteMinX) || (State.CurrentX > Mode->AbsoluteMaxX) ||
+        (State.CurrentY < Mode->AbsoluteMinY) || (State.CurrentY > Mode->AbsoluteMaxY)) {
+      continue;
+    }
+    UINT32 Width = Gop->Mode->Info->HorizontalResolution;
+    UINT32 Height = Gop->Mode->Info->VerticalResolution;
+    if ((Width >= 8) && (Height >= 8) && (State.ActiveButtons & EFI_ABSP_TouchActive)) {
+      UINTN X = (UINTN)DivU64x32 (MultU64x32 (State.CurrentX - Mode->AbsoluteMinX, Width - 8),
+                                 (UINT32)(Mode->AbsoluteMaxX - Mode->AbsoluteMinX));
+      UINTN Y = (UINTN)DivU64x32 (MultU64x32 (State.CurrentY - Mode->AbsoluteMinY, Height - 8),
+                                 (UINT32)(Mode->AbsoluteMaxY - Mode->AbsoluteMinY));
+      Gop->Blt (Gop, &Dot, EfiBltVideoFill, 0, 0, X, Y, 8, 8, 0);
+    }
+    gST->ConOut->SetCursorPosition (gST->ConOut, 0, 1);
+    Print (L"Reports %u: X %Lu    Y %Lu    %s     ", ++Count,
+           State.CurrentX, State.CurrentY, State.ActiveButtons ? L"press" : L"release");
   }
 }

@@ -195,7 +195,7 @@ TraceWindows (
   }
   Labels[Count] = L"Back";
   Selected = ChooseDiagnostic (Gop, L"Trace an EFI loader", L"Pick the file you use to start WinPE.",
-                               Labels, Count + 1);
+                               Labels, Count + 1, FALSE);
   gST->ConOut->ClearScreen (gST->ConOut);
   if (Selected >= Count) {
     FreePool (Files);

@@ -86,8 +86,16 @@ Setup now opens first. Choose **Boot Manager**. Move with Volume +/− and selec
 
 **Display and WinPE tests:** Reboot to setup and choose **Boot Manager → Goyave Diagnostics** with Volume Up/Down and Home. In Diagnostics, tap an item or use the same buttons.
 
-- **Display colors** shows red, green, blue and white from left to right. Tap or press a key to go back.
-- **Device status** shows the active framebuffer, why a 32-bit switch fell back, and the ACPI, timer and storage status. The MELFAS DT describes a 24-bit panel bus; that is separate from the framebuffer format.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:6225d847264a9404c0c473baa21156310cd893fcb83e61d73658409963a5dc6f -->
+
+- **Color bars** shows red, green, blue and white from left to right. Tap or press a key to go back.
+- **Touch tracker** displays coordinates and draws a trail for each contact. Home or Escape exits. The MMS449 reads banked MIP packets, independently of the legacy MELFAS decoder.
+- **Display and ACPI** shows the current framebuffer, the bootloader's programmed and shadow addresses, the reason for any 32-bit fallback, and the GTDT and ARM counter status. The MELFAS DT's 24-bit panel bus is separate from framebuffer format. A working counter is required before firmware advertises GTDT.
+- **Timer and storage** shows firmware timer events and disks. The firmware's Spreadtrum timer test does not prove Windows has a usable ARM timer.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - **Trace WinPE loader** searches readable firmware filesystems for root, `\Boot` and standard EFI paths for `bootmgr.efi` and `bootarm.efi`, and the standard `bootmgfw.efi` path. Pick your file and volume; no saved boot entry is needed. The test distinguishes an EFI load failure from a return after launch. A green and magenta mark at the lower left confirms the loader reached the successful ExitBootServices notification. Only this explicit trace writes the mark. Windows may clear it or stop scanout, so a missing mark is inconclusive. Firmware cannot print Windows kernel logs after handoff.
 
 <!-- /coderabbit-ai-generated:v1 -->

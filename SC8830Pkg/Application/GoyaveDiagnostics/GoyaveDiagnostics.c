@@ -8,6 +8,7 @@
 #include <Uefi.h>
 #include <PiDxe.h>
 #include <Library/BaseLib.h>
+#include <Library/ArmLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
@@ -45,6 +46,20 @@ ShowAcpi (
   }
   Print (L"ACPI: FADT %s, MADT %s, GTDT %s\n",
          Fadt ? L"yes" : L"no", Madt ? L"yes" : L"no", Gtdt ? L"yes" : L"no");
+  if (ArmIsArchTimerImplemented () == 0) {
+    Print (L"ARM generic timer: not reported by the CPU.\n");
+  } else {
+    UINT32 Frequency = ArmReadCntFrq ();
+    Print (L"ARM generic timer frequency: %u Hz%s\n", Frequency,
+           Frequency == 0 ? L" (not initialized)" : L"");
+    if (Frequency != 0) {
+      UINT64 Start = ArmReadCntPct ();
+      UINTN Index;
+      for (Index = 0; Index < 4096 && ArmReadCntPct () == Start; Index++) {
+      }
+      Print (L"ARM generic counter: %s\n", Index == 4096 ? L"stationary" : L"advancing");
+    }
+  }
 }
 
 STATIC
@@ -214,6 +229,10 @@ ShowDisplay (
     };
     if (Display->BgrxResult < ARRAY_SIZE (Results)) {
       Print (L"32-bit scanout: %s\n", Results[Display->BgrxResult]);
+      if (Display->BgrxResult >= GoyaveBgrxPipeline) {
+        Print (L"Stock scanout: programmed 0x%08x, shadow 0x%08x\n",
+               Display->ProgrammedBase, Display->ShadowBase);
+      }
     }
   }
 }
@@ -227,10 +246,12 @@ GoyaveDiagnosticsMain (
 {
   EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop = NULL;
   static CONST CHAR16 *CONST Items[] = {
-    L"Display colors       Red / green / blue / white",
-    L"Device status        Graphics / ACPI / timer / storage",
-    L"Trace WinPE loader   Find bootmgr.efi or bootarm.efi",
-    L"Back to UEFI setup"
+    L"Color bars",
+    L"Touch tracker",
+    L"Display and ACPI",
+    L"Timer and storage",
+    L"Trace WinPE",
+    L"Back to setup"
   };
 
   if ((SystemTable->ConOut == NULL) || (SystemTable->ConIn == NULL)) {
@@ -238,21 +259,29 @@ GoyaveDiagnosticsMain (
   }
   gBS->HandleProtocol (SystemTable->ConsoleOutHandle, &gEfiGraphicsOutputProtocolGuid, (VOID **)&Gop);
   for ( ; ; ) {
-    UINTN Choice = ChooseDiagnostic (Gop, L"Goyave Diagnostics", L"Select a test to run.", Items, ARRAY_SIZE (Items));
+    UINTN Choice = ChooseDiagnostic (Gop, L"Goyave Diagnostics", L"SC8830  /  Select a diagnostic",
+                                     Items, ARRAY_SIZE (Items), TRUE);
     SystemTable->ConOut->ClearScreen (SystemTable->ConOut);
     switch (Choice) {
       case 0:
         TestColors (SystemTable, Gop);
         break;
       case 1:
+        TestTouchTracking (Gop);
+        break;
+      case 2:
         ShowDisplay (Gop);
         ShowAcpi ();
+        Print (L"\nTap or press a key to return.\n");
+        WaitDiagnosticInput ();
+        break;
+      case 3:
         ShowTimerIrq ();
         ShowStorage ();
         Print (L"\nTap or press a key to return.\n");
         WaitDiagnosticInput ();
         break;
-      case 2:
+      case 4:
         TraceWindows (Gop);
         break;
       default:

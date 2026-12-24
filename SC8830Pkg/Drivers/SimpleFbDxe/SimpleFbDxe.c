@@ -250,6 +250,7 @@ SimpleFbDxeInitialize (
   BOOLEAN Bgrx = FALSE;
 #ifdef GOYAVE_EXPERIMENTAL_BGRX
   GOYAVE_DISPC_STATE Stock;
+  UINT32 BgrxBase;
 #endif
 
   if ((Base == 0) || (Width == 0) || (Height == 0) ||
@@ -266,11 +267,12 @@ SimpleFbDxeInitialize (
     Display->BgrxResult = GoyaveBgrxConfigFailed;
   }
   if ((Display != NULL) && (Base == 0x9eef4000U) && (Width == 1024) && (Height == 600) &&
-      (Width * Height * 4 <= GOYAVE_DISPLAY_RESERVE_SIZE - GOYAVE_BGRX_OFFSET)) {
-    Status = ConfigureDisplay (Base + GOYAVE_BGRX_OFFSET, Width, Height, TRUE);
+      (Width * Height * 4 <= GOYAVE_DISPLAY_RESERVE_SIZE - GOYAVE_BGRX_OFFSET) &&
+      DispcSelectBuffers (Base, Width, Height, &Base, &BgrxBase, Display)) {
+    Status = ConfigureDisplay (BgrxBase, Width, Height, TRUE);
     if (!EFI_ERROR (Status)) {
       DisplaySetMode (&mDisplay, 0);
-      Status = DispcEnableBgrx (Base, Base + GOYAVE_BGRX_OFFSET, Width, Height, &Stock);
+      Status = DispcEnableBgrx (Base, BgrxBase, Width, Height, &Stock);
       Display->BgrxResult = (UINT8)Stock.Result;
       if (!EFI_ERROR (Status)) {
         Bgrx = TRUE;
@@ -294,6 +296,7 @@ SimpleFbDxeInitialize (
     }
   }
   if (Display != NULL) {
+    Display->ActiveBase = (UINT32)mDisplayMode.FrameBufferBase;
     Display->GraphicsOwnsDisplay = TRUE;
   }
   Status = gBS->InstallMultipleProtocolInterfaces (
@@ -309,6 +312,7 @@ SimpleFbDxeInitialize (
     if (Display != NULL) {
       Display->GraphicsOwnsDisplay = FALSE;
       Display->Bgrx = FALSE;
+      Display->ActiveBase = 0;
     }
     FreePool (mFrameBufferBltLibConfigure);
     mFrameBufferBltLibConfigure = NULL;
