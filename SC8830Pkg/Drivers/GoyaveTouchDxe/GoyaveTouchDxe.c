@@ -28,12 +28,22 @@
 #define MMS_ADDR      0x48U
 #define MIP_RESOLUTION 0x0110U
 #define MIP_PACKET     0x0210U
+#define MIP_READY      0x0600U
+#define MIP_READY_OK   0xa0U
 
 STATIC SPRD_GPIO                   *mGpio;
 STATIC UINT8                       mAddress;
 STATIC UINT8                       mMelfasId;
 STATIC BOOLEAN                     mMms449;
 STATIC EFI_STATUS                  mMipProbeStatus;
+STATIC UINT16                      mMmsMaxX;
+STATIC UINT16                      mMmsMaxY;
+STATIC UINT16                      mRawWidth;
+STATIC UINT16                      mRawHeight;
+STATIC UINT8                       mNodesX;
+STATIC UINT8                       mNodesY;
+STATIC UINT8                       mReadyCode = 0xff;
+STATIC BOOLEAN                     mGeometryFromDt;
 STATIC UINTN                       mBtMode;
 STATIC EFI_EVENT                   mPollEvent;
 STATIC TOUCH_POINT                 mStart;
@@ -180,7 +190,7 @@ ReadTouch (
       mMelfasId = 0;
       return TouchCancel;
     }
-    return DecodeMms449 (Packet[0], Packet + 1, Size, &mMelfasId, Point);
+    return DecodeMms449 (Packet[0], Packet + 1, Size, mMmsMaxX, mMmsMaxY, &mMelfasId, Point);
   }
 
   if (EFI_ERROR (TouchTransfer (mAddress, 0x0f, &Size, 1))) {
@@ -493,17 +503,48 @@ ProbeMelfas (VOID)
 {
   UINT8 Geometry[7];
   UINT8 Version[2];
+  BOOLEAN GeometryOk = FALSE;
+  mRawWidth = mRawHeight = mNodesX = mNodesY = 0;
+  mReadyCode = 0xff;
+  mGeometryFromDt = FALSE;
   mMipProbeStatus = TouchTransfer (MMS_ADDR, MIP_RESOLUTION, Geometry, sizeof (Geometry));
   if (!EFI_ERROR (mMipProbeStatus)) {
-    UINT16 Width = Geometry[0] | (Geometry[1] << 8);
-    UINT16 Height = Geometry[2] | (Geometry[3] << 8);
-    if ((Width == TOUCH_MAX_X || Width == TOUCH_MAX_X + 1) &&
-        (Height == TOUCH_MAX_Y || Height == TOUCH_MAX_Y + 1) &&
-        Geometry[4] != 0 && Geometry[4] < 128 && Geometry[5] != 0 && Geometry[5] < 128) {
+    mRawWidth = Geometry[0] | (Geometry[1] << 8);
+    mRawHeight = Geometry[2] | (Geometry[3] << 8);
+    mNodesX = Geometry[4];
+    mNodesY = Geometry[5];
+    GeometryOk = mRawWidth >= 128 && mRawWidth <= 4095 && mRawHeight >= 128 && mRawHeight <= 4095;
+    if ((mRawWidth == TOUCH_MAX_X || mRawWidth == TOUCH_MAX_X + 1) &&
+        (mRawHeight == TOUCH_MAX_Y || mRawHeight == TOUCH_MAX_Y + 1) &&
+        mNodesX != 0 && mNodesX < 128 && mNodesY != 0 && mNodesY < 128) {
+      mMmsMaxX = TOUCH_MAX_X;
+      mMmsMaxY = TOUCH_MAX_Y;
       mMms449 = TRUE;
       return TRUE;
     }
     mMipProbeStatus = EFI_UNSUPPORTED;
+  }
+  // Some MMS449 firmware reports different raw coordinates or no geometry.
+  // Confirm the separate MIP ready register before interpreting those data.
+  if (!EFI_ERROR (TouchTransfer (MMS_ADDR, MIP_READY, &mReadyCode, 1)) && mReadyCode == MIP_READY_OK) {
+    if (GeometryOk) {
+      mMmsMaxX = mRawWidth - 1;
+      mMmsMaxY = mRawHeight - 1;
+    }
+#ifdef GOYAVE_SM_T116_1GB
+    else {
+      // This profile's MELFAS device tree describes a 1024x600 touch area.
+      mMmsMaxX = TOUCH_MAX_X;
+      mMmsMaxY = TOUCH_MAX_Y;
+      mGeometryFromDt = TRUE;
+      GeometryOk = TRUE;
+    }
+#endif
+    if (GeometryOk) {
+      mMipProbeStatus = EFI_SUCCESS;
+      mMms449 = TRUE;
+      return TRUE;
+    }
   }
   return !EFI_ERROR (TouchTransfer (MMS_ADDR, 0xe1, Version, sizeof (Version))) &&
          ((Version[0] | Version[1]) != 0) && ((Version[0] & Version[1]) != 0xff);
@@ -586,6 +627,12 @@ GoyaveTouchInitialize (
   if (Touch != NULL && mAddress != BT532_ADDR) {
     Touch->ProbeStatus = mMipProbeStatus;
     Touch->Mip = mMms449;
+    Touch->GeometryFromDt = mGeometryFromDt;
+    Touch->RawWidth = mRawWidth;
+    Touch->RawHeight = mRawHeight;
+    Touch->NodesX = mNodesX;
+    Touch->NodesY = mNodesY;
+    Touch->ReadyCode = mReadyCode;
   }
   if (mAddress == 0) {
     DEBUG ((DEBUG_WARN, "Goyave touch: no initialized panel at the board's I2C addresses\n"));

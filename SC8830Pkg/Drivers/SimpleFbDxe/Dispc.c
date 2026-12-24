@@ -14,7 +14,9 @@
 #define OSD_SIZE            (DISPC_BASE + 0x48)
 #define OSD_PITCH           (DISPC_BASE + 0x4c)
 #define OSD_ALPHA           (DISPC_BASE + 0x54)
+#define INT_CLR             (DISPC_BASE + 0x74)
 #define INT_RAW             (DISPC_BASE + 0x7c)
+#define INT_UPDATE_DONE     BIT4
 #define DPI_CTRL            (DISPC_BASE + 0x80)
 #define SHADOW_OSD_CTRL     (DISPC_BASE + 0xe0)
 #define SHADOW_OSD_BASE     (DISPC_BASE + 0xe4)
@@ -35,21 +37,40 @@ STATIC
 BOOLEAN
 ApplyMode (
   IN UINT32  Control,
-  IN UINT32  Base
+  IN UINT32  Base,
+  IN BOOLEAN AllowIrqConfirmation,
+  OUT BOOLEAN *ConfirmedByIrq
   )
 {
+  BOOLEAN Armed = FALSE;
+  *ConfirmedByIrq = FALSE;
+  // Deassert any old request before programming the new address/format.
+  MmioWrite32 (DPI_CTRL, MmioRead32 (DPI_CTRL) & ~DPI_UPDATE);
   MmioWrite32 (OSD_BASE_ADDR, Base);
   MmioWrite32 (OSD_CTRL, Control);
-  // Re-arm the request if the bootloader left the update bit set.
-  MmioWrite32 (DPI_CTRL, MmioRead32 (DPI_CTRL) & ~DPI_UPDATE);
+  if (AllowIrqConfirmation) {
+    // DISPC_INT_CLR is write-one-to-clear. Leave VSYNC and errors alone.
+    MmioWrite32 (INT_CLR, INT_UPDATE_DONE);
+    Armed = (MmioRead32 (INT_RAW) & INT_UPDATE_DONE) == 0;
+  }
   MmioOr32 (DPI_CTRL, DPI_UPDATE);
 
-  // Require the active (shadow) registers to change, not just the
-  // programmed values. Leave interrupts and panel timing alone.
+  // Prefer actual shadow readback. Some boards expose no shadow data;
+  // Samsung's logo refresh uses the raw update-done interrupt in that case.
+  // A stale IRQ or merely writing the programmed registers isn't enough.
   for (UINTN Retry = 0; Retry < 5000; Retry++) {
-    if ((MmioRead32 (SHADOW_OSD_BASE) == Base) &&
-        ((MmioRead32 (SHADOW_OSD_CTRL) & OSD_MODE_MASK) == (Control & OSD_MODE_MASK))) {
+    UINT32 ShadowBase = MmioRead32 (SHADOW_OSD_BASE);
+    UINT32 ShadowLayer = MmioRead32 (SHADOW_OSD_CTRL);
+    if ((ShadowBase == Base) && ((ShadowLayer & OSD_MODE_MASK) == (Control & OSD_MODE_MASK))) {
       return TRUE;
+    }
+    if (Armed && (ShadowBase == 0) && (ShadowLayer == 0)) {
+      UINT32 Irq = MmioRead32 (INT_RAW);
+      if ((Irq != MAX_UINT32) && ((Irq & INT_UPDATE_DONE) != 0) &&
+          (MmioRead32 (OSD_BASE_ADDR) == Base) && (MmioRead32 (OSD_CTRL) == Control)) {
+        *ConfirmedByIrq = TRUE;
+        return TRUE;
+      }
     }
     MicroSecondDelay (100);
   }
@@ -145,6 +166,7 @@ DispcEnableBgrx (
   }
   Stock->DisplayControl = Ctrl;
   Stock->InitialShadow = Shadow;
+  Stock->InitialLayerShadow = MmioRead32 (SHADOW_OSD_CTRL);
   Stock->LayerAlpha = MmioRead32 (OSD_ALPHA);
   // Match the vendor 32-bit scanout expansion setting.
   MmioWrite32 (DISPC_CTRL, Ctrl & ~(BIT16 | BIT17));
@@ -154,7 +176,9 @@ DispcEnableBgrx (
   // instead of interpreting that byte as per-pixel opacity.
   MmioWrite32 (OSD_ALPHA, 0xff);
   BOOLEAN Latched = ApplyMode ((Stock->LayerControl & ~OSD_MODE_MASK) | OSD_ABGR8888 |
-                                OSD_REVERSE_BYTES | OSD_BLOCK_ALPHA, BgrxBase);
+                                OSD_REVERSE_BYTES | OSD_BLOCK_ALPHA, BgrxBase,
+                                Stock->InitialShadow == 0 && Stock->InitialLayerShadow == 0,
+                                &Stock->ConfirmedByIrq);
   Stock->AttemptShadow = MmioRead32 (SHADOW_OSD_BASE);
   Stock->AttemptControl = MmioRead32 (SHADOW_OSD_CTRL);
   Stock->AttemptInterrupt = MmioRead32 (INT_RAW);
@@ -178,7 +202,9 @@ DispcRestoreRgb565 (
 {
   MmioWrite32 (DISPC_CTRL, Stock->DisplayControl);
   MmioWrite32 (OSD_ALPHA, Stock->LayerAlpha);
-  if (ApplyMode (Stock->LayerControl, StockBase)) {
+  BOOLEAN RestoredByIrq;
+  if (ApplyMode (Stock->LayerControl, StockBase,
+                 Stock->InitialShadow == 0 && Stock->InitialLayerShadow == 0, &RestoredByIrq)) {
     return TRUE;
   }
   // An unimplemented shadow register must not disable the stock 565 GOP

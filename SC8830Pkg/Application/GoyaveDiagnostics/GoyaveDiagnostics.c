@@ -229,7 +229,8 @@ ShowDisplay (
       L"rollback failed"
     };
     if (Display->BgrxResult < ARRAY_SIZE (Results)) {
-      Print (L"32-bit scanout: %s\n", Results[Display->BgrxResult]);
+      Print (L"32-bit scanout: %s%s\n", Results[Display->BgrxResult],
+             Display->ConfirmedByIrq ? L" (fresh update IRQ)" : L"");
       if (Display->BgrxResult >= GoyaveBgrxPipeline) {
         Print (L"Stock scanout: programmed 0x%08x, shadow 0x%08x\n",
                Display->ProgrammedBase, Display->ShadowBase);
@@ -283,6 +284,11 @@ GoyaveDiagnosticsMain (
           Print (L"Touch: driver %r / MIP %r / power %r%s\n",
                  Touch->DriverStatus, Touch->ProbeStatus, Touch->PowerStatus,
                  Touch->Mip ? L" (MMS449 detected)" : L"");
+          if (Touch->ProbeStatus != EFI_NOT_STARTED) {
+            Print (L"MIP geometry %u x %u, nodes %u/%u, ready 0x%02x%s\n",
+                   Touch->RawWidth, Touch->RawHeight, Touch->NodesX, Touch->NodesY, Touch->ReadyCode,
+                   Touch->GeometryFromDt ? L" (using DT dimensions)" : L"");
+          }
         }
         Print (L"\nTap or press a key to return.\n");
         WaitDiagnosticInput ();

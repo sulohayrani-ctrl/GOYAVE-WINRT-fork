@@ -15,6 +15,8 @@ static UINTN Writes;
 static UINTN Delays;
 static BOOLEAN RejectBgrx;
 static BOOLEAN NoShadow;
+static BOOLEAN UpdateIrq;
+static BOOLEAN StaleIrq;
 
 UINT32 EFIAPI MmioRead32 (UINTN Address) {
   assert (Address >= BASE && Address < BASE + sizeof (Registers));
@@ -24,7 +26,14 @@ UINT32 EFIAPI MmioRead32 (UINTN Address) {
 UINT32 EFIAPI MmioWrite32 (UINTN Address, UINT32 Value) {
   assert (Address >= BASE && Address < BASE + sizeof (Registers));
   Writes++;
-  Registers[(Address - BASE) / 4] = Value;
+  if (Address == BASE + 0x74) {
+    assert (Value == BIT4);
+    if (!StaleIrq) {
+      Registers[0x7c / 4] &= ~Value;
+    }
+  } else {
+    Registers[(Address - BASE) / 4] = Value;
+  }
   return Value;
 }
 
@@ -32,9 +41,14 @@ UINT32 EFIAPI MmioOr32 (UINTN Address, UINT32 Bits) {
   UINT32 Old = MmioRead32 (Address);
   UINT32 Value = MmioWrite32 (Address, Old | Bits);
   assert (Address == BASE + 0x80);
-  if ((Old & BIT5) == 0 && !NoShadow && (!RejectBgrx || Registers[0x44 / 4] == STOCK)) {
-    Registers[0xe4 / 4] = Registers[0x44 / 4];
-    Registers[0xe0 / 4] = Registers[0x40 / 4];
+  if ((Old & BIT5) == 0 && (!RejectBgrx || Registers[0x44 / 4] == STOCK)) {
+    if (!NoShadow) {
+      Registers[0xe4 / 4] = Registers[0x44 / 4];
+      Registers[0xe0 / 4] = Registers[0x40 / 4];
+    }
+    if (UpdateIrq) {
+      Registers[0x7c / 4] |= BIT4 | BIT5;
+    }
   }
   return Value;
 }
@@ -52,6 +66,7 @@ static void StartStock (void) {
   Registers[0x4c / 4] = 1024;
   Registers[0x54 / 4] = 0x77;
   Registers[0x80 / 4] = 0;
+  Registers[0x7c / 4] = 0;
   Registers[0xe0 / 4] = 0x255;
   Registers[0xe4 / 4] = STOCK;
   Writes = Delays = 0;
@@ -98,8 +113,27 @@ int main (void) {
   StartStock ();
   NoShadow = TRUE;
   Registers[0xe4 / 4] = 0;
+  Registers[0xe0 / 4] = 0;
   assert (DispcSelectBuffers (STOCK, 1024, 600, &StockBase, &BgrxBase, &Display));
   assert (DispcEnableBgrx (StockBase, BgrxBase, 1024, 600, &Previous) == EFI_TIMEOUT);
   assert (Registers[0x44 / 4] == STOCK && Registers[0xe4 / 4] == 0);
+
+  StartStock ();
+  Registers[0xe4 / 4] = Registers[0xe0 / 4] = 0;
+  Registers[0x7c / 4] = BIT4 | BIT5; // Had an IRQ, but it won't clear.
+  StaleIrq = TRUE;
+  assert (DispcEnableBgrx (STOCK, BGRX, 1024, 600, &Previous) == EFI_TIMEOUT);
+  assert (!Previous.ConfirmedByIrq && Registers[0x44 / 4] == STOCK);
+
+  StartStock ();
+  Registers[0xe4 / 4] = Registers[0xe0 / 4] = 0;
+  Registers[0x7c / 4] = BIT4 | BIT5;
+  StaleIrq = FALSE;
+  RejectBgrx = FALSE;
+  UpdateIrq = TRUE;
+  assert (DispcEnableBgrx (STOCK, BGRX, 1024, 600, &Previous) == EFI_SUCCESS);
+  assert (Previous.ConfirmedByIrq && Previous.AttemptInterrupt == 0x30);
+  assert (DispcRestoreRgb565 (STOCK, &Previous));
+  assert (Registers[0x44 / 4] == STOCK);
   return 0;
 }

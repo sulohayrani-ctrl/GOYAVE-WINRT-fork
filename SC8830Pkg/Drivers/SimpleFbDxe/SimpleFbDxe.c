@@ -274,6 +274,7 @@ SimpleFbDxeInitialize (
       DisplaySetMode (&mDisplay, 0);
       Status = DispcEnableBgrx (Base, BgrxBase, Width, Height, &Stock);
       Display->BgrxResult = (UINT8)Stock.Result;
+      Display->ConfirmedByIrq = Stock.ConfirmedByIrq;
       Display->TrialShadow = Stock.AttemptShadow;
       Display->TrialLayer = Stock.AttemptControl;
       Display->TrialIrq = Stock.AttemptInterrupt;

@@ -83,18 +83,22 @@ static void TestMms449 (void) {
   UINT8 Report[12] = { 0xc1, 0x12, 0x23, 0x34, 7, 12 };
   UINT8 Id = 0;
   TOUCH_POINT Point;
-  assert (DecodeMms449 (6, Report, 6, &Id, &Point) == TouchContact);
+  assert (DecodeMms449 (6, Report, 6, TOUCH_MAX_X, TOUCH_MAX_Y, &Id, &Point) == TouchContact);
   assert (Id == 1 && Point.X == 0x223 && Point.Y == 0x134);
   Report[0] = 0x81;
-  assert (DecodeMms449 (6, Report, 6, &Id, &Point) == TouchNoReport && Id == 1);
+  assert (DecodeMms449 (6, Report, 6, TOUCH_MAX_X, TOUCH_MAX_Y, &Id, &Point) == TouchNoReport && Id == 1);
   Report[0] = 0x41;
-  assert (DecodeMms449 (6, Report, 6, &Id, &Point) == TouchRelease && Id == 0);
+  assert (DecodeMms449 (6, Report, 6, TOUCH_MAX_X, TOUCH_MAX_Y, &Id, &Point) == TouchRelease && Id == 0);
   Report[0] = 0xc1;
   Report[6] = 0xc2;
-  assert (DecodeMms449 (12, Report, 12, &Id, &Point) == TouchCancel);
-  assert (DecodeMms449 (0x86, Report, 6, &Id, &Point) == TouchCancel);
-  assert (DecodeMms449 (7, Report, 7, &Id, &Point) == TouchCancel);
-  assert (DecodeMms449 (6, Report, 0, &Id, &Point) == TouchCancel);
+  assert (DecodeMms449 (12, Report, 12, TOUCH_MAX_X, TOUCH_MAX_Y, &Id, &Point) == TouchCancel);
+  assert (DecodeMms449 (0x86, Report, 6, TOUCH_MAX_X, TOUCH_MAX_Y, &Id, &Point) == TouchCancel);
+  assert (DecodeMms449 (7, Report, 7, TOUCH_MAX_X, TOUCH_MAX_Y, &Id, &Point) == TouchCancel);
+  assert (DecodeMms449 (6, Report, 0, TOUCH_MAX_X, TOUCH_MAX_Y, &Id, &Point) == TouchCancel);
+  // A portrait controller's bottom-left becomes the landscape bottom-right.
+  UINT8 Portrait[] = {0xc1, 0x30, 0, 0xff, 7, 12};
+  assert (DecodeMms449 (6, Portrait, 6, 599, 1023, &Id, &Point) == TouchContact);
+  assert (Point.X == 1023 && Point.Y == 599);
 }
 
 static void TestFramebuffer (void) {

@@ -157,13 +157,15 @@ DecodeMms449 (
   IN UINT8         Header,
   IN CONST UINT8   *Data,
   IN UINTN         Size,
+  IN UINT16        MaxX,
+  IN UINT16        MaxY,
   IN OUT UINT8     *ActiveId,
   OUT TOUCH_POINT  *Point
   )
 {
   TOUCH_REPORT Result = TouchNoReport;
 
-  if ((Header & BIT7) != 0 || Size != (Header & 0x7f) ||
+  if ((Header & BIT7) != 0 || Size != (Header & 0x7f) || MaxX == 0 || MaxY == 0 ||
       (Size > 60) || (Size % 6 != 0)) {
     *ActiveId = 0;
     return TouchCancel;
@@ -188,12 +190,20 @@ DecodeMms449 (
 
     UINT16 X = Data[Offset + 2] | ((Data[Offset + 1] & 0x0f) << 8);
     UINT16 Y = Data[Offset + 3] | ((Data[Offset + 1] & 0xf0) << 4);
-    if (X > TOUCH_MAX_X + 1 || Y > TOUCH_MAX_Y + 1) {
+    if (X > MaxX + 1 || Y > MaxY + 1) {
       *ActiveId = 0;
       return TouchCancel;
     }
-    Point->X = MIN (X, TOUCH_MAX_X);
-    Point->Y = MIN (Y, TOUCH_MAX_Y);
+    X = MIN (X, MaxX);
+    Y = MIN (Y, MaxY);
+    if (MaxX < MaxY) {
+      // Match the other portrait-to-landscape panel mapping on Goyave.
+      Point->X = (UINT32)Y * TOUCH_MAX_X / MaxY;
+      Point->Y = TOUCH_MAX_Y - (UINT32)X * TOUCH_MAX_Y / MaxX;
+    } else {
+      Point->X = (UINT32)X * TOUCH_MAX_X / MaxX;
+      Point->Y = (UINT32)Y * TOUCH_MAX_Y / MaxY;
+    }
     *ActiveId = Id;
     Result = TouchContact;
   }

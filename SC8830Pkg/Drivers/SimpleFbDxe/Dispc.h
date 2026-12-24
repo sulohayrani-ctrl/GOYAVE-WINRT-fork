@@ -8,6 +8,8 @@ typedef struct {
   UINT32 LayerControl;
   UINT32 LayerAlpha;
   UINT32 InitialShadow;
+  UINT32 InitialLayerShadow;
+  BOOLEAN ConfirmedByIrq;
   UINT32 AttemptShadow;
   UINT32 AttemptControl;
   UINT32 AttemptInterrupt;

@@ -43,6 +43,8 @@ DecodeMms449 (
   IN UINT8         Header,
   IN CONST UINT8   *Data,
   IN UINTN         Size,
+  IN UINT16        MaxX,
+  IN UINT16        MaxY,
   IN OUT UINT8     *ActiveId,
   OUT TOUCH_POINT  *Point
   );

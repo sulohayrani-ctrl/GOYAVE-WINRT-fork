@@ -98,7 +98,13 @@ Setup now opens first. Choose **Boot Manager**. Move with Volume +/− and selec
 - **Touch tracker** displays coordinates and draws a trail for each contact. Home or Escape exits. The MMS449 reads banked MIP packets, independently of the legacy MELFAS decoder. On the confirmed SM-T116 1 GiB MMS449 variant, `MMS449_POWER=TRUE` enables a test-only power retry. It checks the SC2723 chip ID and powers the DT's vddsim2 rail at the vendor's 3.3 V setting only if it was off. It leaves an already powered rail alone and restores prior settings on failure or at OS handoff. **Display and ACPI** reports the probe, power and driver statuses.
 
 <!-- /coderabbit-ai-generated:v1 -->
-- **Display and ACPI** shows the current framebuffer, the bootloader's programmed and shadow addresses, the reason for any 32-bit fallback, and the GTDT and ARM counter status. The MELFAS DT's 24-bit panel bus is separate from framebuffer format. A working counter is required before firmware advertises GTDT.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:99bd160f9920c04237cd4f73d2e13064bea057c0a0a393c56eab121932919f98 -->
+
+- **Display and ACPI** shows the current framebuffer, the bootloader's programmed and shadow addresses, the reason for any 32-bit fallback, and the GTDT and ARM counter status. The MELFAS DT's 24-bit panel bus is separate from framebuffer format. A working counter is required before firmware advertises GTDT. On controllers whose shadow registers both read zero, the graphics test requires a fresh display update interrupt and matching programmed address and format. A stale interrupt or a failed update leaves GOP in the real RGB565 mode. The Diagnostics screen reports whether 32-bit mode was confirmed this way and shows the MMS449 raw geometry and readiness byte.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - **Timer and storage** shows firmware timer events and disks. The firmware's Spreadtrum timer test does not prove Windows has a usable ARM timer.
 
 <!-- /coderabbit-ai-generated:v1 -->

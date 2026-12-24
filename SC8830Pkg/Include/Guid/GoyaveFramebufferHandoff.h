@@ -18,6 +18,7 @@ typedef struct {
   BOOLEAN GraphicsOwnsDisplay;
   BOOLEAN Bgrx;
   UINT8 BgrxResult;
+  BOOLEAN ConfirmedByIrq;
   UINT32 ActiveBase;
   UINT32 ProgrammedBase;
   UINT32 ShadowBase;
