@@ -12,6 +12,85 @@
 #include <Library/UefiLib.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/GraphicsOutput.h>
+#include <Protocol/AcpiSystemDescriptionTable.h>
+#include <IndustryStandard/Acpi50.h>
+
+VOID TraceWindows (IN EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop);
+
+STATIC
+VOID
+ShowAcpi (
+  VOID
+  )
+{
+  EFI_ACPI_SDT_PROTOCOL *Sdt;
+  EFI_ACPI_SDT_HEADER *Table;
+  EFI_ACPI_TABLE_VERSION Version;
+  UINTN Key;
+  BOOLEAN Fadt = FALSE;
+  BOOLEAN Madt = FALSE;
+  BOOLEAN Gtdt = FALSE;
+
+  if (EFI_ERROR (gBS->LocateProtocol (&gEfiAcpiSdtProtocolGuid, NULL, (VOID **)&Sdt))) {
+    Print (L"Experimental ACPI table list unavailable\n");
+    return;
+  }
+  for (UINTN Index = 0; !EFI_ERROR (Sdt->GetAcpiTable (Index, &Table, &Version, &Key)); Index++) {
+    Fadt |= Table->Signature == EFI_ACPI_5_0_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE;
+    Madt |= Table->Signature == EFI_ACPI_5_0_MULTIPLE_APIC_DESCRIPTION_TABLE_SIGNATURE;
+    Gtdt |= Table->Signature == EFI_ACPI_5_0_GENERIC_TIMER_DESCRIPTION_TABLE_SIGNATURE;
+  }
+  Print (L"ACPI: FADT %s, MADT %s, GTDT %s\n",
+         Fadt ? L"yes" : L"no", Madt ? L"yes" : L"no", Gtdt ? L"yes" : L"no");
+}
+
+STATIC
+VOID
+TestColors (
+  IN EFI_SYSTEM_TABLE *SystemTable,
+  IN EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop
+  )
+{
+  static EFI_GRAPHICS_OUTPUT_BLT_PIXEL Colors[] = {
+    { .Red = 255 }, { .Green = 255 }, { .Blue = 255 },
+    { .Red = 255, .Green = 255, .Blue = 255 }
+  };
+  EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *Info;
+  EFI_STATUS Status = EFI_SUCCESS;
+  EFI_INPUT_KEY Key;
+  UINTN EventIndex;
+
+  if ((Gop == NULL) || (Gop->Mode == NULL) || (Gop->Mode->Info == NULL)) {
+    Print (L"Color test unavailable: no graphics console.\n");
+    return;
+  }
+  Info = Gop->Mode->Info;
+  if (Info->HorizontalResolution < ARRAY_SIZE (Colors)) {
+    return;
+  }
+  for (UINTN Index = 0; Index < ARRAY_SIZE (Colors); Index++) {
+    UINTN Left = (UINTN)Info->HorizontalResolution * Index / ARRAY_SIZE (Colors);
+    UINTN Right = (UINTN)Info->HorizontalResolution * (Index + 1) / ARRAY_SIZE (Colors);
+    Status = Gop->Blt (Gop, &Colors[Index], EfiBltVideoFill, 0, 0,
+                       Left, 0, Right - Left, Info->VerticalResolution, 0);
+    if (EFI_ERROR (Status)) {
+      break;
+    }
+  }
+  if (!EFI_ERROR (Status)) {
+    do {
+      Status = gBS->WaitForEvent (1, &SystemTable->ConIn->WaitForKey, &EventIndex);
+      if (EFI_ERROR (Status)) {
+        break;
+      }
+      Status = SystemTable->ConIn->ReadKeyStroke (SystemTable->ConIn, &Key);
+    } while (Status == EFI_NOT_READY);
+  }
+  SystemTable->ConOut->ClearScreen (SystemTable->ConOut);
+  if (EFI_ERROR (Status)) {
+    Print (L"Color test: %r\n", Status);
+  }
+}
 
 STATIC volatile UINTN  mTicks;
 
@@ -106,7 +185,7 @@ GoyaveDiagnosticsMain (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop;
+  EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop = NULL;
   EFI_INPUT_KEY                 Key;
   EFI_STATUS                    Status;
   UINTN                         Index;
@@ -141,7 +220,9 @@ GoyaveDiagnosticsMain (
 
   ShowTimerIrq ();
   ShowStorage ();
-  Print (L"\nVolume keys: test input. Home/Enter or Escape: exit.\n");
+  ShowAcpi ();
+  Print (L"\nVolume Up: color bars (red, green, blue, white).\n");
+  Print (L"Volume Down: trace Windows boot. Home/Enter or Escape: exit.\n");
   for ( ; ; ) {
     Status = gBS->WaitForEvent (1, &SystemTable->ConIn->WaitForKey, &Index);
     if (EFI_ERROR (Status)) {
@@ -161,6 +242,11 @@ GoyaveDiagnosticsMain (
       return EFI_SUCCESS;
     }
 
-    Print (L"Key: scan 0x%04x, Unicode 0x%04x\n", Key.ScanCode, Key.UnicodeChar);
+    if (Key.ScanCode == SCAN_UP) {
+      TestColors (SystemTable, Gop);
+      Print (L"Volume Up: color bars. Volume Down: trace Windows. Home: exit.\n");
+    } else if (Key.ScanCode == SCAN_DOWN) {
+      TraceWindows (Gop);
+    }
   }
 }

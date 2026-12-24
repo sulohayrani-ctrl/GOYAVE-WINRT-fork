@@ -32,5 +32,8 @@
   gEfiSimpleTextInputExProtocolGuid
   gEfiDevicePathProtocolGuid
 
+[Guids]
+  gEfiEventExitBootServicesGuid
+
 [Depex]
   gSprdGpioProtocolGuid AND gEfiTimerArchProtocolGuid

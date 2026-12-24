@@ -74,7 +74,17 @@ Set `DXE_QUIET=TRUE` to show warnings and errors during early DXE without the pe
 
 ## Try EFI applications and operating systems
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:15c95b58f38dbc9de8a3760e391ef7820fed54ae1d8d94c036030670a8ba6670 -->
+
 Setup now opens first. Choose **Boot Manager**. Move with Volume +/− and select with Home or a short Power press and release. If the touch panel was initialized, swipe up/down to move, tap to select the focused item or swipe left for Esc. Choose **Continue** on the main screen for normal boot.
+
+**Display and WinPE tests:** Reboot into setup, choose **Boot Manager → Goyave Diagnostics** with Volume Up/Down and Home, then press **Volume Up** for the color test. The bars should read red, green, blue, white from left to right. Any key returns to Diagnostics. Before launching the test, note the active framebuffer format and ACPI table list.
+
+Press **Volume Down** from Diagnostics for a one-time trace of the registered Windows Boot Manager at the standard Microsoft EFI path. A small green and magenta block at the lower left confirms that the loader reached the firmware's successful ExitBootServices notification. This trace intentionally writes the mark during loader handoff for diagnosis. The regular Boot Manager entry adds no such mark. Record a video of the transition; Windows can clear the mark or turn off scanout, so a missing mark is inconclusive. If the EFI image returns instead, the trace prints its EFI status. EDK2 cannot print Windows kernel logs after boot services end.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 - **UEFI Shell and Goyave Diagnostics:** Diagnostics checks display, timers, disks and keypad input.
 - **Linux GRUB:** Boot Manager detects a 32-bit ARM GRUB loader at `\EFI\Linux\grubarm.efi` on a readable FAT filesystem. Supply the corresponding GRUB configuration, kernel, device tree and root filesystem.

@@ -90,7 +90,14 @@ def main():
 
         dram_base, dram_size = (int(value, 16) for value in prop("/memory", "reg"))
         assert (dram_base, dram_size) == (0x80000000, 0x40000000)
-        assert prop("/i2c@f536c000/mms_ts@48", "reg") == ["48"]
+        touch = "/i2c@f536c000/mms_ts@48"
+        assert prop(touch, "reg") == ["48"]
+        assert [int(n, 16) for n in prop(touch, "gpios")[1:]] == [82, 0]
+        assert [int(n, 16) for n in prop("/interrupt-controller@12001000", "reg")] == [
+            0x12001000, 0x1000, 0x12002000, 0x1000,
+        ]
+        timer = [int(n, 16) for n in prop("/timer", "interrupts")]
+        assert timer[:3] == [0, 118, 0], "SPRD AP event timer interrupt changed"
         assert (0x9FB00000, 0x20500000) in ram, "high RAM absent"
         dtb = fdt.read_bytes()
         cursor = unpack_from(">I", dtb, 16)[0]

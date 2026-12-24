@@ -4,6 +4,7 @@
 **/
 
 #include <Uefi.h>
+#include <Guid/EventGroup.h>
 #include <Library/DebugLib.h>
 #include <Library/IoLib.h>
 #include <Library/TimerLib.h>
@@ -408,6 +409,36 @@ STATIC EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL mKeyboardEx = {
   ResetKeyboardEx, ReadKeyEx, NULL, SetKeyState, RegisterGesture, UnregisterGesture
 };
 
+// The MELFAS DT attaches the panel at 0x48 on I2C1. Preserve the
+// bootloader's I2C configuration for the OS when firmware polling ends.
+STATIC UINT32 mI2cClock;
+STATIC UINT32 mI2cControl;
+STATIC UINT32 mI2cDivider0;
+STATIC UINT32 mI2cDivider1;
+
+STATIC VOID EFIAPI
+RestoreTouchBus (
+  IN EFI_EVENT Event,
+  IN VOID *Context
+  )
+{
+  MmioWrite32 (I2C1_BASE + I2C_CTL, 0);
+  MmioWrite32 (I2C1_BASE + I2C_CLKD0, mI2cDivider0);
+  MmioWrite32 (I2C1_BASE + I2C_CLKD1, mI2cDivider1);
+  MmioWrite32 (I2C1_BASE + I2C_CTL, mI2cControl);
+  if ((mI2cClock & GEN0_I2C1_EN) == 0) {
+    MmioAnd32 (GR_GEN0, ~GEN0_I2C1_EN);
+  }
+}
+
+STATIC BOOLEAN
+ProbeMelfas (VOID)
+{
+  UINT8 Version[2];
+  return !EFI_ERROR (TouchTransfer (MMS_ADDR, 0xe1, Version, sizeof (Version))) &&
+         ((Version[0] | Version[1]) != 0) && ((Version[0] & Version[1]) != 0xff);
+}
+
 EFI_STATUS EFIAPI
 GoyaveTouchInitialize (
   IN EFI_HANDLE        ImageHandle,
@@ -417,36 +448,39 @@ GoyaveTouchInitialize (
   EFI_STATUS  Status;
   EFI_HANDLE  Handle;
   UINT8       Data[2];
-  UINT32      Clock;
-  UINT32      Control;
-  UINT32      Divider0;
-  UINT32      Divider1;
+  EFI_EVENT   ExitEvent = NULL;
 
   Status = gBS->LocateProtocol (&gSprdGpioProtocolGuid, NULL, (VOID **)&mGpio);
   if (EFI_ERROR (Status)) {
     return Status;
   }
 
-  Clock = MmioRead32 (GR_GEN0);
+  mI2cClock = MmioRead32 (GR_GEN0);
   MmioOr32 (GR_GEN0, GEN0_I2C1_EN);
-  Control = MmioRead32 (I2C1_BASE + I2C_CTL);
-  Divider0 = MmioRead32 (I2C1_BASE + I2C_CLKD0);
-  Divider1 = MmioRead32 (I2C1_BASE + I2C_CLKD1);
+  mI2cControl = MmioRead32 (I2C1_BASE + I2C_CTL);
+  mI2cDivider0 = MmioRead32 (I2C1_BASE + I2C_CLKD0);
+  mI2cDivider1 = MmioRead32 (I2C1_BASE + I2C_CLKD1);
   MmioWrite32 (I2C1_BASE + I2C_CTL, 0);
   MmioWrite32 (I2C1_BASE + I2C_CLKD0, ARM_CLK_26M / (4 * 100000) - 1);
   MmioWrite32 (I2C1_BASE + I2C_CLKD1, 0);
   MmioWrite32 (I2C1_BASE + I2C_CMD, I2C_CMD_INT_ACK);
   MmioWrite32 (I2C1_BASE + I2C_CTL, I2CCTL_EN | I2CCTL_IE);
 
+#ifdef GOYAVE_SM_T116_1GB
+  if (ProbeMelfas ()) {
+    mAddress = MMS_ADDR;
+  } else
+#endif
   if (!EFI_ERROR (TouchTransfer (BT532_ADDR, 0x12, Data, 2)) &&
       ((Data[0] | Data[1]) != 0) && ((Data[0] & Data[1]) != 0xff) &&
       !EFI_ERROR (TouchTransfer (BT532_ADDR, 0x10, Data, 2)) &&
       (Data[1] == 0) && ((Data[0] == 0) || (Data[0] == 2))) {
     mAddress = BT532_ADDR;
     mBtMode = Data[0];
-  } else if (!EFI_ERROR (TouchTransfer (MMS_ADDR, 0xe1, Data, 2)) &&
-             ((Data[0] | Data[1]) != 0) && ((Data[0] & Data[1]) != 0xff)) {
+#ifndef GOYAVE_SM_T116_1GB
+  } else if (ProbeMelfas ()) {
     mAddress = MMS_ADDR;
+#endif
   } else {
     DEBUG ((DEBUG_WARN, "Goyave touch: no initialized panel at the board's I2C addresses\n"));
     Status = EFI_NOT_FOUND;
@@ -469,6 +503,10 @@ GoyaveTouchInitialize (
     Status = gBS->SetTimer (mPollEvent, TimerPeriodic, 300000); // 30 ms
   }
   if (!EFI_ERROR (Status)) {
+    Status = gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_NOTIFY, RestoreTouchBus, NULL,
+                                 &gEfiEventExitBootServicesGuid, &ExitEvent);
+  }
+  if (!EFI_ERROR (Status)) {
     mKeyboardEx.WaitForKeyEx = mKeyboard.WaitForKey;
     Handle = NULL;
     Status = gBS->InstallMultipleProtocolInterfaces (
@@ -483,6 +521,9 @@ GoyaveTouchInitialize (
     return EFI_SUCCESS;
   }
 
+  if (ExitEvent != NULL) {
+    gBS->CloseEvent (ExitEvent);
+  }
   if (mPollEvent != NULL) {
     gBS->CloseEvent (mPollEvent);
   }
@@ -494,12 +535,6 @@ GoyaveTouchInitialize (
   }
 
 RestoreBus:
-  MmioWrite32 (I2C1_BASE + I2C_CTL, 0);
-  MmioWrite32 (I2C1_BASE + I2C_CLKD0, Divider0);
-  MmioWrite32 (I2C1_BASE + I2C_CLKD1, Divider1);
-  MmioWrite32 (I2C1_BASE + I2C_CTL, Control);
-  if ((Clock & GEN0_I2C1_EN) == 0) {
-    MmioAnd32 (GR_GEN0, ~GEN0_I2C1_EN);
-  }
+  RestoreTouchBus (NULL, NULL);
   return Status;
 }

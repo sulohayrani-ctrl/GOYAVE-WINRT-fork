@@ -12,12 +12,17 @@
 
 [Sources]
   GoyaveDiagnostics.c
+  WindowsTrace.c
 
 [Packages]
   MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
 
 [LibraryClasses]
   BaseLib
+  CacheMaintenanceLib
+  DevicePathLib
+  UefiBootManagerLib
   MemoryAllocationLib
   UefiApplicationEntryPoint
   UefiBootServicesTableLib
@@ -26,3 +31,7 @@
 [Protocols]
   gEfiBlockIoProtocolGuid
   gEfiGraphicsOutputProtocolGuid
+  gEfiAcpiSdtProtocolGuid
+
+[Guids]
+  gEfiEventExitBootServicesGuid
