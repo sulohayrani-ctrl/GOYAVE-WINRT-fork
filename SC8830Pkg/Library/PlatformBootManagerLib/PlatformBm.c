@@ -29,6 +29,7 @@
 #include <Protocol/EsrtManagement.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/LoadedImage.h>
+#include <Protocol/SimpleFileSystem.h>
 #include <Guid/EventGroup.h>
 #include <Guid/TtyTerm.h>
 #include <Configuration/BootDevices.h>
@@ -404,7 +405,10 @@ PlatformRegisterBootOption (
              NULL,
              0
              );
-  ASSERT_EFI_ERROR (Status);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_WARN, "Boot Manager: could not initialize %s: %r\n", Description, Status));
+    return -1;
+  }
 
   BootOptions = EfiBootManagerGetLoadOptions (
                   &BootOptionCount, LoadOptionTypeBoot
@@ -416,8 +420,11 @@ PlatformRegisterBootOption (
 
   if (OptionIndex == -1) {
     Status = EfiBootManagerAddLoadOptionVariable (&NewOption, MAX_UINTN);
-    ASSERT_EFI_ERROR (Status);
-    OptionIndex = BootOptionCount;
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_WARN, "Boot Manager: could not register %s: %r\n", Description, Status));
+    } else {
+      OptionIndex = BootOptionCount;
+    }
   }
 
   EfiBootManagerFreeLoadOption (&NewOption);
@@ -462,6 +469,65 @@ PlatformRegisterFvBootOption (
   FreePool (DevicePath);
 
   return OptionIndex;
+}
+
+
+// Make installed Windows Boot Manager discoverable without a persistent Boot####
+// variable. Keep it a manual entry while the board's OS handoff is experimental.
+STATIC
+VOID
+PlatformRegisterWindowsBootOptions (
+  VOID
+  )
+{
+  STATIC CHAR16 WindowsPath[] = L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi";
+  EFI_STATUS                       Status;
+  EFI_HANDLE                       *Handles;
+  UINTN                            HandleCount;
+  UINTN                            Index;
+  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *FileSystem;
+  EFI_FILE_PROTOCOL                *Root;
+  EFI_FILE_PROTOCOL                *File;
+  EFI_DEVICE_PATH_PROTOCOL         *Path;
+
+  Status = gBS->LocateHandleBuffer (
+                  ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL,
+                  &HandleCount, &Handles
+                  );
+  if (EFI_ERROR (Status)) {
+    return;
+  }
+
+  for (Index = 0; Index < HandleCount; Index++) {
+    Status = gBS->HandleProtocol (
+                    Handles[Index], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&FileSystem
+                    );
+    if (EFI_ERROR (Status)) {
+      continue;
+    }
+
+    Status = FileSystem->OpenVolume (FileSystem, &Root);
+    if (EFI_ERROR (Status)) {
+      continue;
+    }
+
+    Status = Root->Open (Root, &File, WindowsPath, EFI_FILE_MODE_READ, 0);
+    Root->Close (Root);
+    if (EFI_ERROR (Status)) {
+      continue;
+    }
+
+    File->Close (File);
+    Path = FileDevicePath (Handles[Index], WindowsPath);
+    if (Path != NULL) {
+      PlatformRegisterBootOption (
+        Path, L"Windows Boot Manager (experimental)", LOAD_OPTION_ACTIVE | LOAD_OPTION_CATEGORY_APP
+        );
+      FreePool (Path);
+    }
+  }
+
+  FreePool (Handles);
 }
 
 
@@ -616,6 +682,7 @@ PlatformBootManagerAfterConsole (
   }
 
   EfiBootManagerRefreshAllBootOption ();
+  PlatformRegisterWindowsBootOptions ();
 
   //	
   // Register UEFI Shell	

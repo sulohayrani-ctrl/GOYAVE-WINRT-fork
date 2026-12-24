@@ -61,17 +61,25 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
 //MemBase,   MemSize,   MemLabel(32 Char.), BuildHob, ResourceType, ResourceAttribute, MemoryType, CacheAttributes
 //------------- DDR ------},
 {0x80000000, 0x00010000, "HLOS 0",           AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK},
-{0x80C00000, 0x00040000, "UEFI Stack",       AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},
+{0x80C00000, 0x00040000, "UEFI Stack",       AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK},
 {0x80C40000, 0x00010000, "CPU Vectors",      AddMem, SYS_MEM, SYS_MEM_CAP, BsCode, WRITE_BACK},
 {0x80024000, 0x001DC000, "HLOS 1",           AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK},
 {0x80200000, 0x00200000, "UEFI FD",          AddMem, SYS_MEM, SYS_MEM_CAP, BsCode, WRITE_BACK},
 // The DXE heap MUST end below SMEM (0x87800000).  It used to be 0x0F3B0000 bytes
 // long, which swallowed SMEM and the modem carve-out (0x88000000, 0x1C00000) that
 // the DTS lists in /memreserve/.
-{0x80D00000, 0x06B00000, "HLOS 2",           AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},
+{0x80D00000, 0x06B00000, "UEFI Pool",        AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK},
 {0x87800000, 0x00240000, "SMEM",             AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED},
 {0x87A40000, 0x00020000, "HLOS 3",           AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},
-{0x9eef4000, 0x00708000, "Display Reserved", AddMem, MEM_RES, WRITE_THROUGH, Reserv, WRITE_THROUGH},
+
+// Physical DRAM and carve-outs agree across the three DTBs in the Goyave
+// reference boot image. Leave the original low memory gaps untouched.
+{0x87A60000, 0x005A0000, "RAM below modem",   AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK},
+{0x88000000, 0x01C00000, "Modem",            AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED},
+{0x89C00000, 0x152F4000, "RAM below display", AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK},
+{0x9EEF4000, 0x00708000, "Display Reserved", AddMem, MEM_RES, WRITE_THROUGH, Reserv, WRITE_THROUGH},
+{0x9F5FC000, 0x00504000, "Display Carveout", AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED},
+{0x9FB00000, 0x20500000, "High RAM",          AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK},
 
 //------------- Register Regions ----------
 // !!! These are PHYSICAL addresses (the same ones the bootloader uses with the MMU

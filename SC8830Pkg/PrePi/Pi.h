@@ -39,8 +39,7 @@ PrePiMain (
 EFI_STATUS
 EFIAPI
 MemoryPeim (
-  IN EFI_PHYSICAL_ADDRESS  UefiMemoryBase,
-  IN UINT64                UefiMemorySize
+  VOID
   );
 
 EFI_STATUS

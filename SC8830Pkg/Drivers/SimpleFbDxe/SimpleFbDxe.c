@@ -13,29 +13,8 @@
 #include "Library/FrameBufferBltLib.h"
 #include <Library/CacheMaintenanceLib.h>
 
-/// Defines
-/*
- * Convert enum video_log2_bpp to bytes and bits. Note we omit the outer
- * brackets to allow multiplication by fractional pixels.
- */
-#define VNBYTES(bpix)	(1 << (bpix)) / 8
-#define VNBITS(bpix)	(1 << (bpix))
-
-#define FB_BITS_PER_PIXEL                   (16)
-#define FB_BYTES_PER_PIXEL                  (FB_BITS_PER_PIXEL / 8)
-
-/*
- * Bits per pixel selector. Each value n is such that the bits-per-pixel is
- * 2 ^ n
- */
-enum video_log2_bpp {
-	VIDEO_BPP1	= 0,
-	VIDEO_BPP2,
-	VIDEO_BPP4,
-	VIDEO_BPP8,
-	VIDEO_BPP16,
-	VIDEO_BPP32,
-};
+#define FB_BITS_PER_PIXEL  16
+#define FB_BYTES_PER_PIXEL (FB_BITS_PER_PIXEL / 8)
 
 typedef struct {
   VENDOR_DEVICE_PATH DisplayDevicePath;
@@ -125,20 +104,14 @@ DisplayQueryMode
     OUT EFI_GRAPHICS_OUTPUT_MODE_INFORMATION  **Info
 )
 {
-    EFI_STATUS Status;
-    Status = gBS->AllocatePool(
-        EfiBootServicesData,
-        sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION),
-        (VOID **) Info);
-
-    ASSERT_EFI_ERROR(Status);
-
-    *SizeOfInfo = sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION);
-    (*Info)->Version = This->Mode->Info->Version;
-    (*Info)->HorizontalResolution = This->Mode->Info->HorizontalResolution;
-    (*Info)->VerticalResolution = This->Mode->Info->VerticalResolution;
-    (*Info)->PixelFormat = This->Mode->Info->PixelFormat;
-    (*Info)->PixelsPerScanLine = This->Mode->Info->PixelsPerScanLine;
+    if (SizeOfInfo == NULL || Info == NULL || ModeNumber >= This->Mode->MaxMode) {
+        return EFI_INVALID_PARAMETER;
+    }
+    *Info = AllocateCopyPool (This->Mode->SizeOfInfo, This->Mode->Info);
+    if (*Info == NULL) {
+        return EFI_OUT_OF_RESOURCES;
+    }
+    *SizeOfInfo = This->Mode->SizeOfInfo;
 
     return EFI_SUCCESS;
 }
@@ -152,6 +125,14 @@ DisplaySetMode
     IN  UINT32                       ModeNumber
 )
 {
+  if (ModeNumber >= This->Mode->MaxMode) {
+    return EFI_UNSUPPORTED;
+  }
+
+  ZeroMem ((VOID *)(UINTN)This->Mode->FrameBufferBase, This->Mode->FrameBufferSize);
+  WriteBackInvalidateDataCacheRange (
+    (VOID *)(UINTN)This->Mode->FrameBufferBase, This->Mode->FrameBufferSize
+    );
   return EFI_SUCCESS;
 }
 
@@ -218,7 +199,8 @@ SimpleFbDxeInitialize
     UINT32              MipiFrameBufferHeight   = FixedPcdGet32(PcdMipiFrameBufferHeight);
 
     /* Sanity check */
-    if (MipiFrameBufferAddr == 0 || MipiFrameBufferWidth == 0 || MipiFrameBufferHeight == 0)
+    if (MipiFrameBufferAddr == 0 || MipiFrameBufferWidth == 0 || MipiFrameBufferHeight == 0 ||
+        FixedPcdGet32 (PcdMipiFrameBufferPixelBpp) != FB_BITS_PER_PIXEL)
     {
         DEBUG((EFI_D_ERROR, "SimpleFbDxe: Invalid FrameBuffer parameters\n"));
         return EFI_DEVICE_ERROR;
@@ -261,13 +243,16 @@ SimpleFbDxeInitialize
     mDisplay.Mode->Info->HorizontalResolution = MipiFrameBufferWidth;
     mDisplay.Mode->Info->VerticalResolution = MipiFrameBufferHeight;
 
-    /* SimpleFB runs on a8r8g8b8 (VIDEO_BPP16) for SM-T113NU */
-    UINT32 LineLength = MipiFrameBufferWidth * VNBYTES(VIDEO_BPP16);
+    /* SM-T113NU scans out a 16-bit RGB565 framebuffer. */
+    UINT32 LineLength = MipiFrameBufferWidth * FB_BYTES_PER_PIXEL;
     UINT32 FrameBufferSize = LineLength * MipiFrameBufferHeight;
     EFI_PHYSICAL_ADDRESS FrameBufferAddress = MipiFrameBufferAddr;
 
     mDisplay.Mode->Info->PixelsPerScanLine = MipiFrameBufferWidth;
-    mDisplay.Mode->Info->PixelFormat = PixelRedGreenBlueReserved8BitPerColor;
+    mDisplay.Mode->Info->PixelFormat = PixelBitMask;
+    mDisplay.Mode->Info->PixelInformation.RedMask = 0xf800;
+    mDisplay.Mode->Info->PixelInformation.GreenMask = 0x07e0;
+    mDisplay.Mode->Info->PixelInformation.BlueMask = 0x001f;
     mDisplay.Mode->SizeOfInfo = sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION);
     mDisplay.Mode->FrameBufferBase = FrameBufferAddress;
     mDisplay.Mode->FrameBufferSize = FrameBufferSize;
@@ -292,14 +277,10 @@ SimpleFbDxeInitialize
                          );
       }
     }
-    ASSERT_EFI_ERROR (Status);
-
-    // zhuowei: clear the screen to black
-    // UEFI standard requires this, since text is white - see OvmfPkg/QemuVideoDxe/Gop.c
-    ZeroMem((void*)FrameBufferAddress, FrameBufferSize);
-    // hack: clear cache
-    WriteBackInvalidateDataCacheRange((void*)FrameBufferAddress, FrameBufferSize);
-    // zhuowei: end
+    if (RETURN_ERROR (Status)) {
+        return (mFrameBufferBltLibConfigure == NULL) ? EFI_OUT_OF_RESOURCES : Status;
+    }
+    DisplaySetMode (&mDisplay, 0);
  
     /* Register handle */
     Status = gBS->InstallMultipleProtocolInterfaces(

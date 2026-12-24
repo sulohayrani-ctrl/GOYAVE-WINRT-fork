@@ -30,64 +30,29 @@ extern UINT64 mSystemMemoryEnd;
 VOID BuildMemoryTypeInformationHob(VOID);
 
 STATIC
-VOID InitMmu(IN ARM_MEMORY_REGION_DESCRIPTOR *MemoryTable)
-{
-
-  VOID *        TranslationTableBase;
-  UINTN         TranslationTableSize;
-  RETURN_STATUS Status;
-
-  // Note: Because we called PeiServicesInstallPeiMemory() before
-  // to call InitMmu() the MMU Page Table resides in
-  // RAM (even at the top of DRAM as it is the first permanent memory
-  // allocation)
-  Status = ArmConfigureMmu(
-      MemoryTable, &TranslationTableBase, &TranslationTableSize);
-
-  if (EFI_ERROR(Status)) {
-    DEBUG((EFI_D_ERROR, "Error: Failed to enable MMU: %r\n", Status));
-  }
-}
-
-STATIC
 VOID AddHob(PARM_MEMORY_REGION_DESCRIPTOR_EX Desc)
 {
   BuildResourceDescriptorHob(
       Desc->ResourceType, Desc->ResourceAttribute, Desc->Address, Desc->Length);
 
-  if (Desc->ResourceType == EFI_RESOURCE_SYSTEM_MEMORY ||
+  if ((Desc->ResourceType == EFI_RESOURCE_SYSTEM_MEMORY &&
+       Desc->MemoryType != EfiConventionalMemory) ||
       Desc->MemoryType == EfiRuntimeServicesData)
   {
     BuildMemoryAllocationHob(Desc->Address, Desc->Length, Desc->MemoryType);
   }
 }
 
-/*++
-
-Routine Description:
-
-
-
-Arguments:
-
-  FileHandle  - Handle of the file being invoked.
-  PeiServices - Describes the list of possible PEI Services.
-
-Returns:
-
-  Status -  EFI_SUCCESS if the boot mode could be set
-
---*/
 EFI_STATUS
 EFIAPI
-MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 UefiMemorySize)
+MemoryPeim (VOID)
 {
-
   PARM_MEMORY_REGION_DESCRIPTOR_EX MemoryDescriptorEx =
       gDeviceMemoryDescriptorEx;
   ARM_MEMORY_REGION_DESCRIPTOR
         MemoryDescriptor[MAX_ARM_MEMORY_REGION_DESCRIPTOR_COUNT];
   UINTN Index = 0;
+  EFI_STATUS Status;
 
   // Ensure PcdSystemMemorySize has been set
   ASSERT(PcdGet64(PcdSystemMemorySize) != 0);
@@ -111,7 +76,9 @@ MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 UefiMemorySize)
     }
 
   update:
-    ASSERT(Index < MAX_ARM_MEMORY_REGION_DESCRIPTOR_COUNT);
+    if (Index >= MAX_ARM_MEMORY_REGION_DESCRIPTOR_COUNT - 1) {
+      return EFI_OUT_OF_RESOURCES;
+    }
 
     MemoryDescriptor[Index].PhysicalBase = MemoryDescriptorEx->Address;
     MemoryDescriptor[Index].VirtualBase  = MemoryDescriptorEx->Address;
@@ -129,10 +96,10 @@ MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 UefiMemorySize)
   MemoryDescriptor[Index].Length       = 0;
   MemoryDescriptor[Index].Attributes   = 0;
 
-  // Build Memory Allocation Hob
-  DEBUG((EFI_D_INFO, "Configure MMU In \n"));
-  InitMmu(MemoryDescriptor);
-  DEBUG((EFI_D_INFO, "Configure MMU Out \n"));
+  Status = ArmConfigureMmu (MemoryDescriptor, NULL, NULL);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
 
   if (FeaturePcdGet(PcdPrePiProduceMemoryTypeInformationHob)) {
     // Optional feature that helps prevent EFI memory map fragmentation.

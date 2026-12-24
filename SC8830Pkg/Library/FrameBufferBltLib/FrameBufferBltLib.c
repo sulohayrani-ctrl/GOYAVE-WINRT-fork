@@ -34,7 +34,7 @@ struct FRAME_BUFFER_CONFIGURE {
 };
 
 CONST EFI_PIXEL_BITMASK mRgbPixelMasks = {
-  0xf800, 0x07e0, 0x001f, 0x0000
+  0x000000ff, 0x0000ff00, 0x00ff0000, 0xff000000
 };
 
 CONST EFI_PIXEL_BITMASK mBgrPixelMasks = {
@@ -83,7 +83,7 @@ FrameBufferBltLibConfigurePixelFormat (
   MergedMasks = (UINT32) (MergedMasks | Masks[3]);
 
   ASSERT (MergedMasks != 0);
-  *BytesPerPixel = 2;
+  *BytesPerPixel = (HighBitSet32 (MergedMasks) + 8) / 8;
   DEBUG ((DEBUG_INFO, "Bytes per pixel: %d\n", *BytesPerPixel));
 }
 
@@ -419,7 +419,9 @@ FrameBufferBltLibVideoToBltBuffer (
         Blt = (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)
           ((UINT8 *) BltBuffer + (DstY * Delta) +
           (DestinationX + IndexX) * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
-        Uint32 = *(UINT32*) (Configure->LineBuffer + (IndexX * Configure->BytesPerPixel));
+        Uint32 = 0;
+        CopyMem (&Uint32, Configure->LineBuffer + IndexX * Configure->BytesPerPixel,
+                 Configure->BytesPerPixel);
         *(UINT32*) Blt =
           (UINT32) (
           (((Uint32 & Configure->PixelMasks.RedMask) >>
@@ -512,7 +514,7 @@ FrameBufferBltLibBufferToVideo (
     Destination = Configure->FrameBuffer + Offset;
 
     if (Configure->PixelFormat == PixelBlueGreenRedReserved8BitPerColor) {
-      Source = (UINT8 *) BltBuffer + (SrcY * Delta);
+      Source = (UINT8 *) BltBuffer + (SrcY * Delta) + SourceX * sizeof (*BltBuffer);
     } else {
       for (IndexX = 0; IndexX < Width; IndexX++) {
         Blt =
@@ -522,7 +524,7 @@ FrameBufferBltLibBufferToVideo (
               ((SourceX + IndexX) * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL))
             );
         Uint32 = *(UINT32*) Blt;
-        *(UINT32*) (Configure->LineBuffer + (IndexX * Configure->BytesPerPixel)) =
+        Uint32 =
           (UINT32) (
               (((Uint32 << Configure->PixelShl[0]) >> Configure->PixelShr[0]) &
                Configure->PixelMasks.RedMask) |
@@ -531,6 +533,8 @@ FrameBufferBltLibBufferToVideo (
               (((Uint32 << Configure->PixelShl[2]) >> Configure->PixelShr[2]) &
                Configure->PixelMasks.BlueMask)
             );
+        CopyMem (Configure->LineBuffer + IndexX * Configure->BytesPerPixel, &Uint32,
+                 Configure->BytesPerPixel);
       }
       Source = Configure->LineBuffer;
     }

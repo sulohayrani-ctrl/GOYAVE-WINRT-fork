@@ -3,7 +3,7 @@
 set -eo pipefail
 
 if (( $# > 1 )) || [[ ${1:-DEBUG} != DEBUG ]]; then
-  echo "Usage: $0 [DEBUG] (the upstream RELEASE build can abort on hardware)" >&2
+  echo "Usage: STOCK_BOOT_IMG=/path/to/stock/boot.img $0 [DEBUG] (template optional; RELEASE is unsupported)" >&2
   exit 2
 fi
 
@@ -12,6 +12,14 @@ EDK2_TAG=edk2-stable202408.01
 EDK2_REV=4dfdca63a93497203f197ec98ba20e2327e4afe4
 edk2=${EDK2:-"$root/edk2"}
 jobs=${JOBS:-2}
+stock_boot_img=${STOCK_BOOT_IMG:-}
+if [[ -n $stock_boot_img ]]; then
+  if [[ ! -f $stock_boot_img ]]; then
+    echo "STOCK_BOOT_IMG does not point to a file: $stock_boot_img" >&2
+    exit 2
+  fi
+  stock_boot_img=$(realpath -- "$stock_boot_img")
+fi
 export GCC5_ARM_PREFIX=${GCC5_ARM_PREFIX:-arm-linux-gnueabi-}
 
 if [[ ! $jobs =~ ^[1-9][0-9]*$ ]]; then
@@ -48,3 +56,7 @@ build -a ARM -t GCC5 -b DEBUG -n "$jobs" -p SC8830Pkg/Devices/goyavewifi.dsc
 
 fd="$WORKSPACE/Build/SC8830Pkg/DEBUG_GCC5/FV/SC8830PKG_UEFI.fd"
 python3 "$root/tools/make-kernel-payload.py" "$fd" "$root/out/kernel.img-kernel" "${GCC5_ARM_PREFIX}"
+
+if [[ -n $stock_boot_img ]]; then
+  python3 "$root/tools/repack-boot-image.py" "$stock_boot_img" "$root/out/kernel.img-kernel" "$root/out/boot.img"
+fi

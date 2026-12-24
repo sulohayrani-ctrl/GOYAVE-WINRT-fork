@@ -56,16 +56,19 @@ ReadSysCnt (
   )
 {
   UINT32  A;
-  UINT32  B;
+  UINT32  B = 0;
 
   //
   // The counter is clocked by a slow clock and is read asynchronously from
   // the AP clock domain, so make sure that two consecutive reads agree.
   //
-  do {
+  for (UINTN Retry = 0; Retry < 8; Retry++) {
     A = MmioRead32 (SPRD_SYSCNT_CNT0);
     B = MmioRead32 (SPRD_SYSCNT_CNT0);
-  } while (A != B);
+    if (A == B) {
+      break;
+    }
+  }
 
   return B;
 }
@@ -143,16 +146,6 @@ TimerInit (
 
   if (ArmIsArchTimerImplemented ()) {
     //
-    // Only touch CNTFRQ when the bootloader left it at zero.
-    //
-    if ((ArmGenericTimerGetTimerFreq () == 0) &&
-        (PcdGet32 (PcdArmArchTimerFreqInHz) != 0) &&
-        ArmHasSecurityExtensions ())
-    {
-      ArmGenericTimerSetTimerFreq (PcdGet32 (PcdArmArchTimerFreqInHz));
-    }
-
-    //
     // Prove that the counter really ticks.
     //
     C0 = ArmGenericTimerGetSystemCount ();
@@ -183,9 +176,9 @@ GetPlatformTimerFreq (
     return SYSCNT_FREQ_HZ;
   }
 
-  Freq = PcdGet32 (PcdArmArchTimerFreqInHz);
+  Freq = (UINT32)ArmGenericTimerGetTimerFreq ();
   if (Freq == 0) {
-    Freq = (UINT32)ArmGenericTimerGetTimerFreq ();
+    Freq = PcdGet32 (PcdArmArchTimerFreqInHz);
   }
 
   return Freq;
@@ -211,7 +204,10 @@ MicroSecondDelay (
   )
 {
   UINT64  Ticks;
+  UINT64  Start;
+  UINT64  Previous;
   UINT64  Now;
+  UINTN   StallPolls;
   UINT64  Loops;
 
   TimerInit ();
@@ -221,13 +217,22 @@ MicroSecondDelay (
               MultU64x32 ((UINT64)MicroSeconds, GetPlatformTimerFreq ()),
               1000000U
               );
-    Now    = ArmGenericTimerGetSystemCount ();
-    Ticks += Now;
-    while (Now < Ticks) {
+    Start = ArmGenericTimerGetSystemCount ();
+    Previous = Start;
+    StallPolls = 0;
+    do {
       Now = ArmGenericTimerGetSystemCount ();
+      if (Now != Previous) {
+        StallPolls = 0;
+        Previous = Now;
+      } else if (++StallPolls == 100000) {
+        // The counter was ticking during initialization but has stopped.
+        break;
+      }
+    } while (Now - Start < Ticks);
+    if (Now - Start >= Ticks) {
+      return MicroSeconds;
     }
-
-    return MicroSeconds;
   }
 
   Loops = MultU64x32 ((UINT64)MicroSeconds, mLoopsPerUs);

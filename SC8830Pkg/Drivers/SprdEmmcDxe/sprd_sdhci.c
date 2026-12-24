@@ -87,61 +87,32 @@ static void sdhci_transfer_pio(struct sdhci_host *host, struct mmc_data *data)
 	}
 }
 
-static int sdhci_transfer_data(struct sdhci_host *host, struct mmc_data *data,
-				unsigned int start_addr)
+static int sdhci_transfer_data(struct sdhci_host *host, struct mmc_data *data)
 {
-	unsigned int stat, rdy, mask, timeout, block = 0;
-	unsigned char ctrl;
-	ctrl = sdhci_readb(host, SDHCI_HOST_CONTROL_REG1);
-	ctrl &= ~SDHCI_CTRL_DMA_MASK;
-	sdhci_writeb(host, ctrl, SDHCI_HOST_CONTROL_REG1);
+	unsigned int stat, block = 0, timeout;
+	const bool read = data->flags == MMC_DATA_READ;
+	const unsigned int ready = read ? SDHCI_INT_DATA_AVAIL : SDHCI_INT_SPACE_AVAIL;
+	const unsigned int available = read ? SDHCI_DATA_AVAILABLE : SDHCI_SPACE_AVAILABLE;
 
-	/*
-	 * TODO:
-	 * Maybe 'timeout = 1000000' is okay, but someone change it to
-	 * '90000000'. It's better if he or she can tell us what happend?
-	 */
-	timeout = 1000000; /* x10us = 10 s */
-	rdy = SDHCI_INT_SPACE_AVAIL | SDHCI_INT_DATA_AVAIL;
-	mask = SDHCI_DATA_AVAILABLE | SDHCI_SPACE_AVAILABLE;
-
-	do {
-		/* the 'continue' below skipped the bottom timeout: never loop forever */
-		if (timeout-- == 0)
-			return -1;
+	for (timeout = 1000000; timeout > 0; timeout--) {
 		stat = sdhci_readl(host, SDHCI_INT_STATUS);
-		if (stat & SDHCI_INT_ERROR) {
-			printf("%s: Error detected in status(0x%X)!\n",
-			       __func__, stat);
-			return -1;
-		}
-		if (stat & rdy) {
-			if (!(sdhci_readl(host, SDHCI_PRESENT_STATE) & mask))
-				continue;
-			sdhci_writel(host, rdy, SDHCI_INT_STATUS);
+		if (stat & SDHCI_INT_ERROR)
+			return COMM_ERR;
+
+		if (block < data->blocks && (stat & ready) &&
+		    (sdhci_readl(host, SDHCI_PRESENT_STATE) & available)) {
+			sdhci_writel(host, ready, SDHCI_INT_STATUS);
 			sdhci_transfer_pio(host, data);
 			data->dest += data->blocksize;
-			if (++block >= data->blocks)
-				break;
+			block++;
 		}
-		if (stat & SDHCI_INT_DMA_END) {
-			sdhci_writel(host, SDHCI_INT_DMA_END, SDHCI_INT_STATUS);
-			start_addr &= ~(SDHCI_DEFAULT_BOUNDARY_SIZE - 1);
-			start_addr += SDHCI_DEFAULT_BOUNDARY_SIZE;
-			sdhci_writel(host,
-				     (u32)(((u64)start_addr) & 0xFFFFFFFF),
-				      SDHCI_DMA_ADDRESS_LOW);
-			sdhci_writel(host,
-				     (u32)(((u64)start_addr >> 32) &
-				     0xFFFFFFFF), SDHCI_DMA_ADDRESS_HIGH);
-		}
-		if (timeout-- > 0)
-			udelay(10);
-		else
-			return -1;
-	} while (!(stat & SDHCI_INT_DATA_END));
 
-	return 0;
+		if (stat & SDHCI_INT_DATA_END)
+			return block == data->blocks ? 0 : COMM_ERR;
+		udelay(10);
+	}
+
+	return TIMEOUT;
 }
 
 /*
@@ -317,7 +288,7 @@ static int sdhci_send_command(struct mmc *mmc, struct mmc_cmd *cmd,
 	}
 
 	if (!ret && data)
-		ret = sdhci_transfer_data(host, data, start_addr);
+		ret = sdhci_transfer_data(host, data);
 
 	/*
 	 * TODO:
@@ -517,7 +488,7 @@ int sdhci_query_command_backstage(struct mmc *mmc, struct mmc_data *data)
 	if (NULL == data)
 		return -1;
 
-	ret = sdhci_transfer_data(host, data, start_addr);
+	ret = sdhci_transfer_data(host, data);
 
 	start_addr = (unsigned int)data->src;
 

@@ -8,123 +8,67 @@
 
 #include <PiPei.h>
 
-#include <Library/CacheMaintenanceLib.h>
-#include <Library/DebugAgentLib.h>
 #include <Library/PrePiLib.h>
-#include <Library/PrintLib.h>
 #include <Library/PrePiHobListPointerLib.h>
-#include <Library/TimerLib.h>
-#include <Library/PerformanceLib.h>
-
-#include <Ppi/GuidedSectionExtraction.h>
-#include <Ppi/ArmMpCoreInfo.h>
-#include <Ppi/SecPerformance.h>
 
 #include "Pi.h"
 
-VOID EFIAPI ProcessLibraryConstructorList(VOID);
-
-VOID UartInit(VOID)
-{
-  SerialPortInitialize();
-
-  DEBUG((EFI_D_INFO, "\nEDK2 on Galaxy Tab E 7.0 3G/WIFI (ARM)\n"));
-  DEBUG(
-      (EFI_D_INFO, "Spreadtrum UEFI firmware version %s built %a %a\n\n",
-       (CHAR16 *)PcdGetPtr(PcdFirmwareVersionString), __TIME__, __DATE__));
-}
-
-VOID Main (IN  UINT64  StartTimeStamp)
+VOID
+CEntryPoint (
+  IN UINTN StackBase,
+  IN UINTN StackSize
+  )
 {
   EFI_HOB_HANDOFF_INFO_TABLE  *HobList;
   EFI_STATUS                  Status;
+  UINTN                       PoolBase;
+  UINTN                       PoolSize;
 
-  UINTN MemoryBase     = 0;
-  UINTN MemorySize     = 0;
-  UINTN UefiMemoryBase = 0;
-  UINTN UefiMemorySize = 0;
-  UINTN StacksBase     = 0;
-  UINTN StacksSize     = 0;
+  ArmEnableVFP ();
+  ArmEnableBranchPrediction ();
 
-  // Architecture-specific initialization
-  // Enable Floating Point
-  ArmEnableVFP();
+  SerialPortInitialize ();
+  DEBUG ((DEBUG_INFO, "\nGOYAVE-WINRT %s: PrePi (%a %a)\n",
+          (CHAR16 *)PcdGetPtr (PcdFirmwareVersionString), __DATE__, __TIME__));
 
-  /* Enable program flow prediction, if supported */
-  ArmEnableBranchPrediction();
+  PoolBase = FixedPcdGet32 (PcdUefiMemPoolBase);
+  PoolSize = FixedPcdGet32 (PcdUefiMemPoolSize);
+  DEBUG ((DEBUG_INFO, "PrePi: pool %p + %x, stack %p + %x\n",
+          (VOID *)PoolBase, PoolSize, (VOID *)StackBase, StackSize));
 
-  // Declare UEFI region
-  MemoryBase     = FixedPcdGet32(PcdSystemMemoryBase);
-  MemorySize     = FixedPcdGet32(PcdSystemMemorySize);
-  UefiMemoryBase = FixedPcdGet32(PcdUefiMemPoolBase);
-  UefiMemorySize = FixedPcdGet32(PcdUefiMemPoolSize);
-  StacksBase     = UefiMemoryBase + UefiMemorySize - StacksSize;
-
-  DEBUG(
-      (EFI_D_INFO | EFI_D_LOAD,
-       "UEFI Memory Base = 0x%llx, Size = 0x%llx, Stack Base = 0x%llx, Stack "
-       "Size = 0x%llx\n",
-       (VOID *)UefiMemoryBase, UefiMemorySize, (VOID *)StacksBase, StacksSize));
-
-  // Declare the PI/UEFI memory region
-  // Set up HOB
-  HobList = HobConstructor(
-      (VOID *)UefiMemoryBase, UefiMemorySize, (VOID *)UefiMemoryBase,
-      (VOID *)StacksBase);
+  // The assembly stack is outside the PEI allocation pool.
+  HobList = HobConstructor ((VOID *)PoolBase, PoolSize, (VOID *)PoolBase,
+                            (VOID *)(PoolBase + PoolSize));
   PrePeiSetHobList (HobList);
+  BuildStackHob (StackBase, StackSize);
 
-  // Invalidate cache
-  InvalidateDataCacheRange(
-      (VOID *)(UINTN)PcdGet64(PcdFdBaseAddress), PcdGet32(PcdFdSize));
-
-  // Initialize MMU
-  Status = MemoryPeim(UefiMemoryBase, UefiMemorySize);
-
-  if (EFI_ERROR(Status)) {
-    DEBUG((EFI_D_ERROR, "Failed to configure MMU\n"));
-    CpuDeadLoop();
+  DEBUG ((DEBUG_INFO, "PrePi: configuring MMU\n"));
+  Status = MemoryPeim ();
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "PrePi: MMU initialization failed: %r\n", Status));
+    CpuDeadLoop ();
   }
 
-  DEBUG((EFI_D_LOAD | EFI_D_INFO, "MMU configured from device config\n"));
-
-  // Add HOBs
-  BuildStackHob ((UINTN)StacksBase, StacksSize);
-
-  // TODO: Call CpuPei as a library
-  BuildCpuHob (40, PcdGet8 (PcdPrePiCpuIoSize));
-
-  // Set the Boot Mode
-  SetBootMode (BOOT_WITH_FULL_CONFIGURATION);
-
-  // Initialize Platform HOBs (CpuHob and FvHob)
+  BuildCpuHob (32, PcdGet8 (PcdPrePiCpuIoSize));
   Status = PlatformPeim ();
-  // ASSERT_EFI_ERROR (Status);
-  if (EFI_ERROR(Status))
-    {
-        DEBUG((EFI_D_ERROR, "Failed to Initialize Platform HOBS\n"));
-    }else{
-       DEBUG((EFI_D_INFO | EFI_D_LOAD, "Platform HOBS Initialized\n"));
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "PrePi: platform HOBs failed: %r\n", Status));
+    CpuDeadLoop ();
   }
 
-  // Now, the HOB List has been initialized, we can register performance information
-  // PERF_START (NULL, "PEI", NULL, StartTimeStamp);
-
-  // SEC phase needs to run library constructors by hand.
+  // SEC needs to run library constructors by hand.
+  DEBUG ((DEBUG_INFO, "PrePi: running library constructors\n"));
   ProcessLibraryConstructorList ();
 
-  // Assume the FV that contains the SEC (our code) also contains a compressed FV.
+  DEBUG ((DEBUG_INFO, "PrePi: decompressing DXE volume\n"));
   Status = DecompressFirstFv ();
-  ASSERT_EFI_ERROR (Status);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "PrePi: DXE volume decompression failed: %r\n", Status));
+    CpuDeadLoop ();
+  }
 
-  // Load the DXE Core and transfer control to it
+  DEBUG ((DEBUG_INFO, "PrePi: loading DXE core\n"));
   Status = LoadDxeCoreFromFv (NULL, 0);
-  ASSERT_EFI_ERROR (Status);
-
-}
-
-VOID
-CEntryPoint ()
-{
-  UartInit();
-  Main(0);
+  DEBUG ((DEBUG_ERROR, "PrePi: DXE core load returned: %r\n", Status));
+  CpuDeadLoop ();
 }

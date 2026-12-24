@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Emulate the Goyave PrePi handoff, without modeling hardware after DXE entry."""
+
+import argparse
+from pathlib import Path
+from struct import unpack_from
+from uuid import UUID
+
+from unicorn import UC_ARCH_ARM, UC_HOOK_BLOCK, UC_MODE_ARM, Uc
+from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_SP, UC_CPU_ARM_CORTEX_A15
+
+
+FW_BASE = 0x80200000
+POOL = 0x80D00000
+POOL_END = 0x87800000
+STACK_BASE = 0x80C00000
+STACK_SIZE = 0x40000
+STACK_HOB = UUID("4ed4bf27-4092-42e9-807d-527b1d00c9bd").bytes_le
+MODULE_HOB = UUID("f8e21975-0899-4f58-a4be-5525a9c6d77a").bytes_le
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("firmware", type=Path)
+    args = parser.parse_args()
+
+    emu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+    emu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_A15)
+    emu.mem_map(0x80000000, POOL_END - 0x80000000)
+    emu.mem_map(0x9EE00000, 0x00800000)  # Framebuffer
+    emu.mem_map(0x40230000, 0x1000)      # SYSCNT reads return zero
+    emu.mem_map(0x12000000, 0x100000)    # GIC
+    emu.mem_write(FW_BASE, args.firmware.read_bytes())
+
+    reached = []
+
+    def stop_at_dxe(uc, address, _size, _data):
+        reached.append(address)
+        uc.emu_stop()
+
+    emu.hook_add(UC_HOOK_BLOCK, stop_at_dxe, begin=POOL, end=POOL_END - 1)
+    emu.emu_start(FW_BASE, 0, count=700_000_000)
+    if len(reached) != 1 or emu.reg_read(UC_ARM_REG_R0) != POOL:
+        raise SystemExit("PrePi did not pass the HOB list to DXE")
+
+    # PI HOB list: the first HOB is the handoff info table. The stack and
+    # module allocation HOBs identify the live stack and DXE entry point.
+    hobs = emu.mem_read(POOL, 4096)
+    if unpack_from("<H", hobs)[0] != 1 or unpack_from("<2Q", hobs, 16) != (POOL_END, POOL):
+        raise SystemExit("Unexpected PrePi allocation pool")
+    stacks, entries = [], []
+    offset = 0
+    while offset + 8 <= len(hobs):
+        kind, length = unpack_from("<HH", hobs, offset)
+        if kind == 0xFFFF:
+            break
+        if length < 8 or offset + length > len(hobs):
+            raise SystemExit("Invalid PrePi HOB length")
+        if kind == 2 and length >= 48:
+            guid, base, size, memory_type = unpack_from("<16sQQI", hobs, offset + 8)
+            if guid == STACK_HOB:
+                stacks.append((base, size, memory_type))
+            elif guid == MODULE_HOB and length >= 72:
+                entries.append(unpack_from("<Q", hobs, offset + 64)[0] & ~1)
+        offset += length
+
+    if stacks != [(STACK_BASE, STACK_SIZE, 4)]:
+        raise SystemExit(f"Unexpected stack allocation HOB: {stacks}")
+    if not STACK_BASE <= emu.reg_read(UC_ARM_REG_SP) <= STACK_BASE + STACK_SIZE:
+        raise SystemExit("DXE entry is not using the announced stack")
+    if reached[0] not in entries:
+        raise SystemExit("Execution did not reach the entry point from the DXE module HOB")
+    print(f"PrePi handed off to DXE at {reached[0]:#x} with the correct stack and HOB list.")
+
+
+if __name__ == "__main__":
+    main()

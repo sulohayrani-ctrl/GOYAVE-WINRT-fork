@@ -41,6 +41,7 @@
   gSC8830PkgTokenSpaceGuid.PcdMipiFrameBufferAddress
   gSC8830PkgTokenSpaceGuid.PcdMipiFrameBufferWidth
   gSC8830PkgTokenSpaceGuid.PcdMipiFrameBufferHeight
+  gSC8830PkgTokenSpaceGuid.PcdMipiFrameBufferPixelBpp
 
 [Guids]
   gEfiMdeModulePkgTokenSpaceGuid

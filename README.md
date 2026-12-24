@@ -23,27 +23,43 @@ With GCC 15 or newer as the default host compiler, install `gcc-14` and `g++-14`
 
 The script fetches EDK2 `edk2-stable202408.01` and its pinned submodules, or uses a checkout at the same revision if `EDK2=/path/to/edk2` is set. Set `JOBS` to change the number of build jobs (default: 2). The build target is DEBUG because the Goyave reference reports a data abort with RELEASE.
 
-## Prepare a device test
+<!-- coderabbit-ai-generated:v1 -->
 
-`out/kernel.img-kernel` is a **kernel payload**, not a flashable `boot.img`. It contains an ARM shim followed by the 2 MiB SC8830 firmware volume; the shim relocates the firmware to `0x80200000`.
+<!-- coderabbit-ai-generated-section:v1:607258ac6c03038c8e51dcbd0e8094ff456f835c25c7cbbf9f1c68fc26a39611 -->
 
-Start with a stock boot image from the exact target tablet and keep a backup. Unpack it with Android Image Kitchen. Replace the kernel in its `split_img/` directory with `out/kernel.img-kernel`, keeping the stock kernel filename and boot header parameters, ramdisk, and device tree. Repack and inspect the generated boot image before testing. The build has no stock image input and therefore cannot verify or produce a model-specific boot image.
+## Build an Android boot image
 
-At startup, press **Volume Up** during the five-second wait to open the Boot Manager. Its menu includes **UEFI Shell** and **Goyave Diagnostics**. Diagnostics reports display resolution, timer events and disks via UEFI protocols. Press the volume keys to report input events and Home (Enter) to exit.
-
-## Verification and limits
-
-To test relocation after a build, install Python's `unicorn` package in a virtual environment and run:
+`./build.sh` produces `out/kernel.img-kernel`, a kernel payload containing the ARM relocation shim and the 2 MiB firmware volume. To also produce `out/boot.img`, supply a legacy Android boot image for the **SM-T113NU**:
 
 ```sh
-python tools/test-boot-shim.py out/kernel.img-kernel \
-  workspace/Build/SC8830Pkg/DEBUG_GCC5/FV/SC8830PKG_UEFI.fd
+STOCK_BOOT_IMG=/path/to/boot.img ./build.sh
 ```
 
-This checks the jump and byte-for-byte copy at overlapping, separate, and already-relocated addresses. It does not emulate the board or verify the display, timers, keys, or storage on hardware.
+The [Goyave RC2 release image](https://github.com/vizPilot/edk2-goyavewifi/releases/tag/1.0-rc2) can also serve as a template. Its `boot-goyave.img` SHA-256 is `2f75ade110368d7f5f13d94fa5148857342ba23cd39ff4285441d2aada4d995a`. The repacker preserves the template's load addresses, command line, ramdisk, and Spreadtrum DT section, and replaces the kernel and the boot image ID. Use a matching device backup and keep a working recovery path before testing. The generated file is a raw Android boot image, without an Odin TAR wrapper.
 
-The Goyave reference reports boot to Shell, and includes a Spreadtrum eMMC driver. This port still needs physical SM-T113NU testing. microSD and USB host are not supported. Windows RT boot is not implemented: it still needs working SC8830 ACPI and Windows boot storage support, then an on-device boot test. The ACPI files under `SC8830Pkg/AcpiTables` are reference material; the build does not inject them.
+## Try EFI applications and operating systems
+
+- **UEFI Shell:** Press **Volume Up** during the five-second wait for Boot Manager. Choose **UEFI Shell** or **Goyave Diagnostics**. Diagnostics checks display, timers, disks, and keypad input. Home is Enter.
+- **Linux and other ARM EFI programs:** Use a 32-bit ARM EFI loader at `\EFI\BOOT\BOOTARM.EFI` on a FAT volume the firmware can read, or launch the EFI application from the shell. Linux needs a kernel with the ARM EFI stub, a device tree compatible with that kernel and board, and a root filesystem (or initramfs). For a manual shell test, e.g. `fs0:\linux.efi dtb=\goyave.dtb initrd=\initramfs.img`, use the filesystem ID that actually contains your files and supply the kernel's required root arguments. See the [Linux EFI stub documentation](https://docs.kernel.org/admin-guide/efi-stub.html).
+- **Windows RT:** If a readable FAT filesystem contains `\EFI\Microsoft\Boot\bootmgfw.efi`, Boot Manager lists **Windows Boot Manager (experimental)** for manual launch. This is a loader entry. Windows RT still needs working SC8830 ACPI, a supported framebuffer mode and native Windows drivers for boot storage. The existing ACPI files are reference material and are left out of the firmware. See [Windows UEFI requirements](https://learn.microsoft.com/en-us/windows-hardware/drivers/bringup/uefi-requirements-that-apply-to-all-windows-platforms).
+
+The firmware still needs testing on an SM-T113NU. The boot menu, EFI loaders, eMMC, and operating system handoff have not been verified on hardware. microSD and USB host remain unsupported.
+
+## Verify a build
+
+```sh
+python3 tools/test-repack-boot-image.py
+# Install Unicorn in a Python environment for this test.
+python3 tools/test-boot-shim.py out/kernel.img-kernel \
+  workspace/Build/SC8830Pkg/DEBUG_GCC5/FV/SC8830PKG_UEFI.fd
+python3 tools/test-prepi.py workspace/Build/SC8830Pkg/DEBUG_GCC5/FV/SC8830PKG_UEFI.fd
+```
+
+The first test checks the legacy Android layout and retained sections, including the separate DT section. The second runs the shim at three load addresses and compares the relocated firmware. The third emulates PrePi through DXE entry and checks the real stack HOB. If a device stops at startup, capture the last complete `PrePi:` line and the screen. The log distinguishes MMU setup, library constructors, DXE decompression and loading DXE.
 
 ## Credits and licenses
 
 The SC8830 platform, shim, keypad, framebuffer, and SoC bring-up are based on the Goyave reference and retain their source notices and credits. That project credits the Lumia950XL and Lumia930 platforms, edk2-msm8909, edk2-exynos9830, edk2-exynos5410, HtcLeoPkg, U-Boot, Linux, and RadGoodNow. Goyave Diagnostics adapts the UEFI-level features of GoyaWifiDiag, which was inspired by RossaDiag. See each source file and [LICENSES](LICENSES/) for license terms.
+
+
+<!-- /coderabbit-ai-generated:v1 -->

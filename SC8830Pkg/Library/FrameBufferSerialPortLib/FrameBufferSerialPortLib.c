@@ -98,7 +98,7 @@ void FbConReset(void)
 
 	// Calc max position.
 	m_MaxPosition.x = gWidth / (FONT_WIDTH + 1);
-	m_MaxPosition.y = (gHeight - 1) / FONT_HEIGHT;
+	m_MaxPosition.y = gHeight / FONT_HEIGHT;
 
 	// Reset color.
 	m_Color.Foreground = FB_RGB565_WHITE;
@@ -112,76 +112,39 @@ void FbConPutCharWithFactor
 	unsigned scale_factor
 )
 {
-	char* Pixels;
+	char *Pixels;
 
-	if (!m_Initialized) return;
-
-paint:
-
-	if ((unsigned char)c > 127) return;
-
-	if ((unsigned char)c < 32)
-	{
-		if (c == '\n')
-		{
-			goto newline;
-		}
-		else if (c == '\r')
-		{
-			m_Position.x = 0;
-			return;
-		}
-		else
-		{
-			return;
-		}
-	}
-
-	// Save some space
-	if (m_Position.x == 0 && (unsigned char)c == ' ' &&
-		type != FBCON_SUBTITLE_MSG &&
-		type != FBCON_TITLE_MSG)
+	if (!m_Initialized || (unsigned char)c > 127)
 		return;
 
-	BOOLEAN intstate = ArmGetInterruptState();
-	ArmDisableInterrupts();
+	if (c == '\r')
+	{
+		m_Position.x = 0;
+		return;
+	}
+	if (c != '\n')
+	{
+		if ((unsigned char)c < 32)
+			return;
 
-	Pixels = (void*)FixedPcdGet32(PcdMipiFrameBufferAddress);
-	Pixels += m_Position.y * ((gBpp / 8) * FONT_HEIGHT * gWidth);
-	Pixels += m_Position.x * scale_factor * ((gBpp / 8) * (FONT_WIDTH + 1));
+		Pixels = (void*)FixedPcdGet32(PcdMipiFrameBufferAddress);
+		Pixels += m_Position.y * ((gBpp / 8) * FONT_HEIGHT * gWidth);
+		Pixels += m_Position.x * scale_factor * ((gBpp / 8) * (FONT_WIDTH + 1));
 
-	FbConDrawglyph(
-		Pixels,
-		gWidth,
-		(gBpp / 8),
-		font5x12 + (c - 32) * 2,
-		scale_factor);
+		FbConDrawglyph(Pixels, gWidth, gBpp / 8,
+			font5x12 + (c - 32) * 2, scale_factor);
 
-	m_Position.x++;
+		if (++m_Position.x < m_MaxPosition.x / scale_factor)
+			return;
+	}
 
-	if (m_Position.x >= (int)(m_MaxPosition.x / scale_factor)) goto newline;
-
-	if (intstate) ArmEnableInterrupts();
-	return;
-
-newline:
-	m_Position.y += scale_factor;
 	m_Position.x = 0;
-	if (m_Position.y >= m_MaxPosition.y - scale_factor)
+	m_Position.y += scale_factor;
+	while (m_Position.y + scale_factor > m_MaxPosition.y)
 	{
-		ResetFb();
-		FbConFlush();
-		m_Position.y = 0;
-
-		if (intstate) ArmEnableInterrupts();
-		goto paint;
+		FbConScrollUp();
+		m_Position.y--;
 	}
-	else
-	{
-		FbConFlush();
-		if (intstate) ArmEnableInterrupts();
-	}
-
 }
 
 void FbConDrawglyph
@@ -318,7 +281,7 @@ void FbConScrollUp(void)
 {
 	unsigned short *dst = (void*)FixedPcdGet32(PcdMipiFrameBufferAddress);
 	unsigned short *src = dst + (gWidth * FONT_HEIGHT);
-	unsigned count = gWidth * (gHeight - FONT_HEIGHT);
+	unsigned count = gWidth * ((m_MaxPosition.y - 1) * FONT_HEIGHT);
 
 	while (count--)
 	{
@@ -331,7 +294,6 @@ void FbConScrollUp(void)
 		*dst++ = m_Color.Background;
 	}
 
-	FbConFlush();
 }
 
 void FbConFlush(void)
@@ -366,6 +328,7 @@ SerialPortWrite
 		FbConPutCharWithFactor(*Buffer++, FBCON_COMMON_MSG, SCALE_FACTOR);
 	}
 
+	FbConFlush();
 	if (InterruptState) ArmEnableInterrupts();
 	return NumberOfBytes;
 }
@@ -392,6 +355,7 @@ SerialPortWriteCritical
 
 	m_Color.Foreground = CurrentForeground;
 
+	FbConFlush();
 	if (InterruptState) ArmEnableInterrupts();
 	return NumberOfBytes;
 }
