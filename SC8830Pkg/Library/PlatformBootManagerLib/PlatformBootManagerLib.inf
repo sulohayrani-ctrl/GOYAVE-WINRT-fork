@@ -34,6 +34,7 @@
 
 [Sources]
   PlatformBm.c
+  StartupMenu.c
 
 [Packages]
   MdeModulePkg/MdeModulePkg.dec
@@ -63,13 +64,6 @@
 [FeaturePcd]
   gEfiMdePkgTokenSpaceGuid.PcdUgaConsumeSupport
 
-[FixedPcd]
-  gEfiMdePkgTokenSpaceGuid.PcdUartDefaultBaudRate
-  gEfiMdePkgTokenSpaceGuid.PcdUartDefaultDataBits
-  gEfiMdePkgTokenSpaceGuid.PcdUartDefaultParity
-  gEfiMdePkgTokenSpaceGuid.PcdUartDefaultStopBits
-  gEfiMdePkgTokenSpaceGuid.PcdDefaultTerminalType
-
 [Pcd]
   gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut
 
@@ -78,7 +72,6 @@
   gEfiFileSystemInfoGuid
   gEfiFileSystemVolumeLabelInfoIdGuid
   gEfiEndOfDxeEventGroupGuid
-  gEfiTtyTermGuid
   gUefiShellFileGuid
 
 [Protocols]

@@ -37,9 +37,29 @@ STOCK_BOOT_IMG=/path/to/boot.img ./build.sh
 
 The [Goyave RC2 release image](https://github.com/vizPilot/edk2-goyavewifi/releases/tag/1.0-rc2) can also serve as a template. Its `boot-goyave.img` SHA-256 is `2f75ade110368d7f5f13d94fa5148857342ba23cd39ff4285441d2aada4d995a`. The repacker preserves the template's load addresses, command line, ramdisk, and Spreadtrum DT section, and replaces the kernel and the boot image ID. Use a matching device backup and keep a working recovery path before testing. The generated file is a raw Android boot image, without an Odin TAR wrapper.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:98cdfeee5748858e411ed9dfd21b8e1ba76cd9c9ca542d1c527f3304f9a6e31c -->
+
+## SM-T116 menu build
+
+Use the **SM-T116** image from the [WinPE ACPI test release](https://github.com/adamkiblawi82-cpu/GOYAVE-WINRT/releases/tag/sm-t116-winpe-acpi-test) as the template (SHA-256 `d10c38afc66c11d2089817023235df96b6498e4cc1e73ff5e492098ff9c021f1`). Its source archive supplies the keypad and startup menu code, and the common high RAM range. Two of its five device trees describe 512 MiB boards. The SM-T116 build limits allocations to the common range even on 1 GiB models. The build flag selects firmware settings; it does not convert a Wi-Fi template.
+
+```sh
+SM_T116=TRUE EXPERIMENTAL_ACPI=TRUE SPRD_EVENT_TIMER=TRUE GOYAVE_TOUCH=TRUE \
+  STOCK_BOOT_IMG=/path/to/sm-t116/boot.img ./build.sh
+```
+
+The result is a raw Android `out/boot.img`. Use `tools/test-prepi.py --sm-t116` with the FD below to verify the memory handoff. Physical boot, the UI, and OS handoff are unverified. The experimental firmware drivers do not provide Windows graphics acceleration, touch, audio or storage drivers.
+
 ## Try EFI applications and operating systems
 
-- **UEFI Shell:** Press **Volume Up** during the five-second wait for Boot Manager. Choose **UEFI Shell** or **Goyave Diagnostics**. Diagnostics checks display, timers, disks, and keypad input. Home is Enter.
+Setup now opens first. Choose **Boot Manager**. Move with Volume +/− and select with Home or a short Power press and release. If the touch panel was initialized, swipe up/down to move, tap to select the focused item or swipe left for Esc. Choose **Continue** on the main screen for normal boot.
+
+- **UEFI Shell and Goyave Diagnostics:** Diagnostics checks display, timers, disks and keypad input.
+- **Linux GRUB:** Boot Manager detects a 32-bit ARM GRUB loader at `\EFI\Linux\grubarm.efi` on a readable FAT filesystem. Supply the corresponding GRUB configuration, kernel, device tree and root filesystem.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - **Linux and other ARM EFI programs:** Use a 32-bit ARM EFI loader at `\EFI\BOOT\BOOTARM.EFI` on a FAT volume the firmware can read, or launch the EFI application from the shell. Linux needs a kernel with the ARM EFI stub, a device tree compatible with that kernel and board, and a root filesystem (or initramfs). For a manual shell test, e.g. `fs0:\linux.efi dtb=\goyave.dtb initrd=\initramfs.img`, use the filesystem ID that actually contains your files and supply the kernel's required root arguments. See the [Linux EFI stub documentation](https://docs.kernel.org/admin-guide/efi-stub.html).
 <!-- coderabbit-ai-generated:v1 -->
 

@@ -23,6 +23,7 @@ MODULE_HOB = UUID("f8e21975-0899-4f58-a4be-5525a9c6d77a").bytes_le
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("firmware", type=Path)
+    parser.add_argument("--sm-t116", action="store_true", help="check common 512 MiB board memory map")
     args = parser.parse_args()
 
     emu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
@@ -49,7 +50,7 @@ def main():
     hobs = emu.mem_read(POOL, 4096)
     if unpack_from("<H", hobs)[0] != 1 or unpack_from("<2Q", hobs, 16) != (POOL_END, POOL):
         raise SystemExit("Unexpected PrePi allocation pool")
-    stacks, entries = [], []
+    stacks, entries, ram = [], [], []
     offset = 0
     while offset + 8 <= len(hobs):
         kind, length = unpack_from("<HH", hobs, offset)
@@ -57,6 +58,8 @@ def main():
             break
         if length < 8 or offset + length > len(hobs):
             raise SystemExit("Invalid PrePi HOB length")
+        if kind == 3 and length >= 48 and unpack_from("<I", hobs, offset + 24)[0] == 0:
+            ram.append(unpack_from("<QQ", hobs, offset + 32))
         if kind == 2 and length >= 48:
             guid, base, size, memory_type = unpack_from("<16sQQI", hobs, offset + 8)
             if guid == STACK_HOB:
@@ -65,6 +68,16 @@ def main():
                 entries.append(unpack_from("<Q", hobs, offset + 64)[0] & ~1)
         offset += length
 
+    if args.sm_t116:
+        if (0x89C00000, 0x15200000) not in ram:
+            raise SystemExit("SM-T116 common high RAM missing from DXE handoff")
+        for base, size in ram:
+            end = base + size
+            if not (0x80000000 <= base < end <= 0xA0000000):
+                raise SystemExit(f"RAM exceeds smallest SM-T116 board: {base:#x}..{end:#x}")
+            for low, high in ((0x87800000, 0x87A40000), (0x88000000, 0x89C00000), (0x9EEF4000, 0x9FB00000)):
+                if base < high and end > low:
+                    raise SystemExit(f"RAM overlaps reserved region at {low:#x}")
     if stacks != [(STACK_BASE, STACK_SIZE, 4)]:
         raise SystemExit(f"Unexpected stack allocation HOB: {stacks}")
     if not STACK_BASE <= emu.reg_read(UC_ARM_REG_SP) <= STACK_BASE + STACK_SIZE:

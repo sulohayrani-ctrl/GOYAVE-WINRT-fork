@@ -170,12 +170,18 @@ DisplayBlt
              DestinationX, DestinationY, Width, Height,
              Delta
              );
+  if (!RETURN_ERROR (Status) && (BltOperation != EfiBltVideoToBltBuffer)) {
+    UINTN Stride = This->Mode->Info->PixelsPerScanLine;
+    UINT16 *Row = (UINT16 *)(UINTN)This->Mode->FrameBufferBase + DestinationY * Stride + DestinationX;
+    if (Width == Stride) {
+      WriteBackDataCacheRange (Row, Width * Height * sizeof (*Row));
+    } else {
+      for (UINTN Y = 0; Y < Height; Y++) {
+        WriteBackDataCacheRange (Row + Y * Stride, Width * sizeof (*Row));
+      }
+    }
+  }
   gBS->RestoreTPL (Tpl);
-
-  // zhuowei: hack: flush the cache manually since my memory maps are still broken
-  WriteBackInvalidateDataCacheRange((void*)mDisplay.Mode->FrameBufferBase, 
-    mDisplay.Mode->FrameBufferSize);
-  // zhuowei: end hack
 
   return RETURN_ERROR (Status) ? EFI_INVALID_PARAMETER : EFI_SUCCESS;
 }
@@ -243,7 +249,7 @@ SimpleFbDxeInitialize
     mDisplay.Mode->Info->HorizontalResolution = MipiFrameBufferWidth;
     mDisplay.Mode->Info->VerticalResolution = MipiFrameBufferHeight;
 
-    /* SM-T113NU scans out a 16-bit RGB565 framebuffer. */
+    /* Goyave scans out a 16-bit RGB565 framebuffer. */
     UINT32 LineLength = MipiFrameBufferWidth * FB_BYTES_PER_PIXEL;
     UINT32 FrameBufferSize = LineLength * MipiFrameBufferHeight;
     EFI_PHYSICAL_ADDRESS FrameBufferAddress = MipiFrameBufferAddr;

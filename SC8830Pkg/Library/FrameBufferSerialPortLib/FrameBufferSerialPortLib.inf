@@ -16,8 +16,7 @@
 [LibraryClasses]
   ArmLib
   PcdLib
-  IoLib
-  HobLib
+  BaseMemoryLib
   CompilerIntrinsicsLib
   CacheMaintenanceLib
 

@@ -2,7 +2,7 @@
 
 #include <Library/ArmLib.h>
 #include <Library/CacheMaintenanceLib.h>
-#include <Library/HobLib.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/SerialPortLib.h>
 
 #include <Resources/font5x12.h>
@@ -10,354 +10,102 @@
 
 #include "FrameBufferSerialPortLib.h"
 
-FBCON_POSITION m_Position;
-FBCON_POSITION m_MaxPosition;
-FBCON_COLOR m_Color;
-BOOLEAN m_Initialized = FALSE;
+// Only PrePi owns the raw framebuffer. Reuse one text row at a time,
+// avoiding an entire screen copy for every newline after the first page.
+#define STRIDE FixedPcdGet32 (PcdMipiFrameBufferWidth)
+#define HEIGHT FixedPcdGet32 (PcdMipiFrameBufferHeight)
+#define ROW_BYTES (STRIDE * FONT_HEIGHT * sizeof (UINT16))
+#define CELL_WIDTH (FONT_WIDTH + 1)
 
-UINTN gWidth = FixedPcdGet32(PcdMipiFrameBufferWidth);
-// Reserve half screen for output
-UINTN gHeight = FixedPcdGet32(PcdMipiFrameBufferHeight);
-UINTN gBpp = FixedPcdGet32(PcdMipiFrameBufferPixelBpp);
-
-// Module-used internal routine
-void FbConPutCharWithFactor
-(
-	char c,
-	int type,
-	unsigned scale_factor
-);
-
-void FbConDrawglyph
-(
-	char *pixels,
-	unsigned stride,
-	unsigned bpp,
-	unsigned *glyph,
-	unsigned scale_factor
-);
-
-void FbConReset(void);
-void FbConScrollUp(void);
-void FbConFlush(void);
+STATIC UINT16 *CONST mPixels = (UINT16 *)(UINTN)FixedPcdGet32 (PcdMipiFrameBufferAddress);
+STATIC UINTN mColumn;
+STATIC UINTN mRow;
+STATIC BOOLEAN mNewLine = TRUE;
 
 RETURN_STATUS
 EFIAPI
-SerialPortInitialize
-(
-	VOID
-)
+SerialPortInitialize (VOID)
 {
-	UINTN InterruptState = 0;
-
-	// Prevent dup initialization
-	if (m_Initialized) return RETURN_SUCCESS;
-
-	// Interrupt Disable
-	InterruptState = ArmGetInterruptState();
-	ArmDisableInterrupts();
-
-	// Reset console
-	FbConReset();
-
-	// Set flag
-	m_Initialized = TRUE;
-
-	if (InterruptState) ArmEnableInterrupts();
-	return RETURN_SUCCESS;
+  return RETURN_SUCCESS;
 }
 
-void ResetFb(void)
+void ResetFb (void)
 {
-	// Clear current screen.
-	char* Pixels = (void*)FixedPcdGet32(PcdMipiFrameBufferAddress);
-	UINTN BgColor = FB_RGB565_BLACK;
-
-	// Set to black color.
-	for (UINTN i = 0; i < gWidth; i++)
-	{
-		for (UINTN j = 0; j < gHeight; j++)
-		{
-			BgColor = FB_RGB565_BLACK;
-			// Set pixel bit
-			for (UINTN p = 0; p < (gBpp / 8); p++)
-			{
-				*Pixels = (unsigned char)BgColor;
-				BgColor = BgColor >> 8;
-				Pixels++;
-			}
-		}
-	}
+  ZeroMem (mPixels, STRIDE * HEIGHT * sizeof (UINT16));
+  WriteBackDataCacheRange (mPixels, STRIDE * HEIGHT * sizeof (UINT16));
+  mColumn = mRow = 0;
+  mNewLine = TRUE;
 }
 
-void FbConReset(void)
+STATIC
+UINTN
+WriteText (IN UINT8 *Buffer, IN UINTN Count, IN UINT16 Color)
 {
-	// Reset position.
-	m_Position.x = 0;
-	m_Position.y = 0;
+  BOOLEAN Interrupts = ArmGetInterruptState ();
+  UINT16 *Dirty = NULL;
 
-	// Calc max position.
-	m_MaxPosition.x = gWidth / (FONT_WIDTH + 1);
-	m_MaxPosition.y = gHeight / FONT_HEIGHT;
+  ArmDisableInterrupts ();
+  for (UINTN Index = 0; Index < Count; Index++) {
+    UINT8 Ch = Buffer[Index];
+    if (Ch == '\r') {
+      mColumn = 0;
+      continue;
+    }
+    if (Ch == '\n') {
+      mRow = (mRow + 1) % (HEIGHT / FONT_HEIGHT);
+      mColumn = 0;
+      mNewLine = TRUE;
+      continue;
+    }
+    if ((Ch < 32) || (Ch > 126)) {
+      continue;
+    }
+    if (mColumn == STRIDE / CELL_WIDTH) {
+      mRow = (mRow + 1) % (HEIGHT / FONT_HEIGHT);
+      mColumn = 0;
+      mNewLine = TRUE;
+    }
 
-	// Reset color.
-	m_Color.Foreground = FB_RGB565_WHITE;
-	m_Color.Background = FB_RGB565_BLACK;
-}
-
-void FbConPutCharWithFactor
-(
-	char c,
-	int type,
-	unsigned scale_factor
-)
-{
-	char *Pixels;
-
-	if (!m_Initialized || (unsigned char)c > 127)
-		return;
-
-	if (c == '\r')
-	{
-		m_Position.x = 0;
-		return;
-	}
-	if (c != '\n')
-	{
-		if ((unsigned char)c < 32)
-			return;
-
-		Pixels = (void*)FixedPcdGet32(PcdMipiFrameBufferAddress);
-		Pixels += m_Position.y * ((gBpp / 8) * FONT_HEIGHT * gWidth);
-		Pixels += m_Position.x * scale_factor * ((gBpp / 8) * (FONT_WIDTH + 1));
-
-		FbConDrawglyph(Pixels, gWidth, gBpp / 8,
-			font5x12 + (c - 32) * 2, scale_factor);
-
-		if (++m_Position.x < m_MaxPosition.x / scale_factor)
-			return;
-	}
-
-	m_Position.x = 0;
-	m_Position.y += scale_factor;
-	while (m_Position.y + scale_factor > m_MaxPosition.y)
-	{
-		FbConScrollUp();
-		m_Position.y--;
-	}
-}
-
-void FbConDrawglyph
-(
-	char *pixels,
-	unsigned stride,
-	unsigned bpp,
-	unsigned *glyph,
-	unsigned scale_factor
-)
-{
-	char *bg_pixels = pixels;
-	unsigned x, y, i, j, k;
-	unsigned data, temp;
-	unsigned int fg_color = m_Color.Foreground;
-	unsigned int bg_color = m_Color.Background;
-	stride -= FONT_WIDTH * scale_factor;
-
-	for (y = 0; y < FONT_HEIGHT / 2; ++y)
-	{
-		for (i = 0; i < scale_factor; i++)
-		{
-			for (x = 0; x < FONT_WIDTH; ++x)
-			{
-				for (j = 0; j < scale_factor; j++)
-				{
-					bg_color = m_Color.Background;
-					for (k = 0; k < bpp; k++)
-					{
-						*bg_pixels = (unsigned char)bg_color;
-						bg_color = bg_color >> 8;
-						bg_pixels++;
-					}
-				}
-			}
-			bg_pixels += (stride * bpp);
-		}
-	}
-
-	for (y = 0; y < FONT_HEIGHT / 2; ++y)
-	{
-		for (i = 0; i < scale_factor; i++)
-		{
-			for (x = 0; x < FONT_WIDTH; ++x)
-			{
-				for (j = 0; j < scale_factor; j++)
-				{
-					bg_color = m_Color.Background;
-					for (k = 0; k < bpp; k++)
-					{
-						*bg_pixels = (unsigned char)bg_color;
-						bg_color = bg_color >> 8;
-						bg_pixels++;
-					}
-				}
-			}
-			bg_pixels += (stride * bpp);
-		}
-	}
-
-	data = glyph[0];
-	for (y = 0; y < FONT_HEIGHT / 2; ++y)
-	{
-		temp = data;
-		for (i = 0; i < scale_factor; i++)
-		{
-			data = temp;
-			for (x = 0; x < FONT_WIDTH; ++x)
-			{
-				if (data & 1)
-				{
-					for (j = 0; j < scale_factor; j++)
-					{
-						fg_color = m_Color.Foreground;
-						for (k = 0; k < bpp; k++)
-						{
-							*pixels = (unsigned char)fg_color;
-							fg_color = fg_color >> 8;
-							pixels++;
-						}
-					}
-				}
-				else
-				{
-					for (j = 0; j < scale_factor; j++)
-					{
-						pixels = pixels + bpp;
-					}
-				}
-				data >>= 1;
-			}
-			pixels += (stride * bpp);
-		}
-	}
-
-	data = glyph[1];
-	for (y = 0; y < FONT_HEIGHT / 2; ++y)
-	{
-		temp = data;
-		for (i = 0; i < scale_factor; i++)
-		{
-			data = temp;
-			for (x = 0; x < FONT_WIDTH; ++x)
-			{
-				if (data & 1)
-				{
-					for (j = 0; j < scale_factor; j++)
-					{
-						fg_color = m_Color.Foreground;
-						for (k = 0; k < bpp; k++)
-						{
-							*pixels = (unsigned char)fg_color;
-							fg_color = fg_color >> 8;
-							pixels++;
-						}
-					}
-				}
-				else
-				{
-					for (j = 0; j < scale_factor; j++)
-					{
-						pixels = pixels + bpp;
-					}
-				}
-				data >>= 1;
-			}
-			pixels += (stride * bpp);
-		}
-	}
-}
-
-/* TODO: Take stride into account */
-void FbConScrollUp(void)
-{
-	unsigned short *dst = (void*)FixedPcdGet32(PcdMipiFrameBufferAddress);
-	unsigned short *src = dst + (gWidth * FONT_HEIGHT);
-	unsigned count = gWidth * ((m_MaxPosition.y - 1) * FONT_HEIGHT);
-
-	while (count--)
-	{
-		*dst++ = *src++;
-	}
-
-	count = gWidth * FONT_HEIGHT;
-	while (count--)
-	{
-		*dst++ = m_Color.Background;
-	}
-
-}
-
-void FbConFlush(void)
-{
-	unsigned total_x, total_y;
-	unsigned bytes_per_bpp;
-
-	total_x = gWidth;
-	total_y = gHeight;
-	bytes_per_bpp = (gBpp / 8);
-
-	WriteBackInvalidateDataCacheRange(
-		(void*)FixedPcdGet32(PcdMipiFrameBufferAddress),
-		(total_x * total_y * bytes_per_bpp)
-	);
+    UINT16 *Line = mPixels + mRow * STRIDE * FONT_HEIGHT;
+    if ((Dirty != NULL) && (Dirty != Line)) {
+      WriteBackDataCacheRange (Dirty, ROW_BYTES);
+    }
+    Dirty = Line;
+    if (mNewLine) {
+      ZeroMem (Line, ROW_BYTES);
+      mNewLine = FALSE;
+    }
+    // Each font word contains six rows, five bits per row.
+    for (UINTN Y = 0; Y < FONT_HEIGHT; Y++) {
+      UINT32 Bits = font5x12[(Ch - 32) * 2 + Y / 6] >> (Y % 6 * FONT_WIDTH);
+      UINT16 *Pixel = Line + Y * STRIDE + mColumn * CELL_WIDTH;
+      for (UINTN X = 0; X < FONT_WIDTH; X++) {
+        Pixel[X] = (Bits & (1U << X)) ? Color : FB_RGB565_BLACK;
+      }
+    }
+    mColumn++;
+  }
+  if (Dirty != NULL) {
+    WriteBackDataCacheRange (Dirty, ROW_BYTES);
+  }
+  if (Interrupts) {
+    ArmEnableInterrupts ();
+  }
+  return Count;
 }
 
 UINTN
 EFIAPI
-SerialPortWrite
-(
-	IN UINT8     *Buffer,
-	IN UINTN     NumberOfBytes
-)
+SerialPortWrite (IN UINT8 *Buffer, IN UINTN NumberOfBytes)
 {
-	UINT8* CONST Final = &Buffer[NumberOfBytes];
-	UINTN  InterruptState = ArmGetInterruptState();
-	ArmDisableInterrupts();
-
-	while (Buffer < Final)
-	{
-		FbConPutCharWithFactor(*Buffer++, FBCON_COMMON_MSG, SCALE_FACTOR);
-	}
-
-	FbConFlush();
-	if (InterruptState) ArmEnableInterrupts();
-	return NumberOfBytes;
+  return WriteText (Buffer, NumberOfBytes, FB_RGB565_WHITE);
 }
 
 UINTN
 EFIAPI
-SerialPortWriteCritical
-(
-	IN UINT8     *Buffer,
-	IN UINTN     NumberOfBytes
-)
+SerialPortWriteCritical (IN UINT8 *Buffer, IN UINTN NumberOfBytes)
 {
-	UINT8* CONST Final = &Buffer[NumberOfBytes];
-	UINTN  CurrentForeground = m_Color.Foreground;
-	UINTN  InterruptState = ArmGetInterruptState();
-
-	ArmDisableInterrupts();
-	m_Color.Foreground = FB_RGB565_YELLOW;
-
-	while (Buffer < Final)
-	{
-		FbConPutCharWithFactor(*Buffer++, FBCON_COMMON_MSG, SCALE_FACTOR);
-	}
-
-	m_Color.Foreground = CurrentForeground;
-
-	FbConFlush();
-	if (InterruptState) ArmEnableInterrupts();
-	return NumberOfBytes;
+  return WriteText (Buffer, NumberOfBytes, FB_RGB565_YELLOW);
 }
 
 UINTN

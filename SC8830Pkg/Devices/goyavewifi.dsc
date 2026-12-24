@@ -9,6 +9,7 @@
   SKUID_IDENTIFIER               = DEFAULT
   FLASH_DEFINITION               = SC8830Pkg/SC8830Pkg.fdf
 
+  DEFINE SM_T116                 = FALSE
   DEFINE EXPERIMENTAL_ACPI       = FALSE
   DEFINE SPRD_EVENT_TIMER        = FALSE
   DEFINE GOYAVE_TOUCH            = FALSE
@@ -16,9 +17,13 @@
 !include SC8830Pkg/SC8830Pkg.dsc
 
 [PcdsFixedAtBuild.common]
-  # System Memory (1GB)
+  # SM-T116: limit to the RAM shared by all five bootloader DTs.
   gArmTokenSpaceGuid.PcdSystemMemoryBase|0x80000000
+!if $(SM_T116) == TRUE
+  gArmTokenSpaceGuid.PcdSystemMemorySize|0x20000000
+!else
   gArmTokenSpaceGuid.PcdSystemMemorySize|0x40000000
+!endif
   gEmbeddedTokenSpaceGuid.PcdPrePiStackBase|0x80C00000
   gEmbeddedTokenSpaceGuid.PcdPrePiStackSize|0x00040000      # 256K stack
   gSC8830PkgTokenSpaceGuid.PcdUefiMemPoolBase|0x80D00000         # DXE Heap base address

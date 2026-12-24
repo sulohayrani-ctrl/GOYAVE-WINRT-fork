@@ -72,14 +72,22 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
 {0x87800000, 0x00240000, "SMEM",             AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED},
 {0x87A40000, 0x00020000, "HLOS 3",           AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},
 
+#ifdef GOYAVE_SM_T116
+// Common high RAM from the SM-T116 WinPE ACPI release (512 MiB and 1 GiB DTs).
+{0x89C00000, 0x15200000, "HLOS common high RAM", AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK},
+#else
 // Physical DRAM and carve-outs agree across the three DTBs in the Goyave
 // reference boot image. Leave the original low memory gaps untouched.
 {0x87A60000, 0x005A0000, "RAM below modem",   AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK},
 {0x88000000, 0x01C00000, "Modem",            AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED},
 {0x89C00000, 0x152F4000, "RAM below display", AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK},
+#endif
 {0x9EEF4000, 0x00708000, "Display Reserved", AddMem, MEM_RES, WRITE_THROUGH, Reserv, WRITE_THROUGH},
 {0x9F5FC000, 0x00504000, "Display Carveout", AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED},
+#ifndef GOYAVE_SM_T116
 {0x9FB00000, 0x20500000, "High RAM",          AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK},
+
+#endif
 
 //------------- Register Regions ----------
 // !!! These are PHYSICAL addresses (the same ones the bootloader uses with the MMU

@@ -152,11 +152,11 @@ STATIC inline VOID LibKeyUpdateKeyStatus(KEY_CONTEXT *Context, KEYPAD_RETURN_API
       break;
 
     case KEYSTATE_LONGPRESS_RELEASE:
-      // change to released
+      // Preserve a new press arriving immediately after the previous release.
       Context->Time = 0;
       Context->Repeat = FALSE;
       Context->Longpress = FALSE;
-      Context->State = KEYSTATE_RELEASED;
+      Context->State = IsPressed ? KEYSTATE_PRESSED : KEYSTATE_RELEASED;
       break;
 
     default:

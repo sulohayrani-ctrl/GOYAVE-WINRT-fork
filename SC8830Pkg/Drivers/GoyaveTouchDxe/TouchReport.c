@@ -137,6 +137,8 @@ TouchNavigationKey (
     Key.ScanCode = SCAN_UP;
   } else if ((Dy > 60) && ((UINTN)Dy > Dx)) {
     Key.ScanCode = SCAN_DOWN;
+  } else if ((Start.X > End.X) && (Dx > 100) && (Dy >= -30) && (Dy <= 30)) {
+    Key.ScanCode = SCAN_ESC;
   }
 
   return Key;

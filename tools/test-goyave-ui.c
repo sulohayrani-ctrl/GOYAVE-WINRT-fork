@@ -67,6 +67,7 @@ static void TestReports (void) {
   assert (TouchNavigationKey ((TOUCH_POINT){ 200, 250 }, (TOUCH_POINT){ 210, 260 }).UnicodeChar == '\r');
   assert (TouchNavigationKey ((TOUCH_POINT){ 200, 250 }, (TOUCH_POINT){ 210, 120 }).ScanCode == SCAN_UP);
   assert (TouchNavigationKey ((TOUCH_POINT){ 200, 120 }, (TOUCH_POINT){ 210, 250 }).ScanCode == SCAN_DOWN);
+  assert (TouchNavigationKey ((TOUCH_POINT){ 400, 250 }, (TOUCH_POINT){ 200, 240 }).ScanCode == SCAN_ESC);
   EFI_INPUT_KEY Key = TouchNavigationKey ((TOUCH_POINT){ 200, 250 }, (TOUCH_POINT){ 400, 240 });
   assert (Key.ScanCode == SCAN_NULL && Key.UnicodeChar == CHAR_NULL);
 }

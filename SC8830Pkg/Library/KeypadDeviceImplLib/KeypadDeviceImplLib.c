@@ -25,29 +25,60 @@
 #include <Library/SprdGpioLib.h>
 #include <Protocol/KeypadDevice.h>
 #include <Library/IoLib.h>
+#include <Library/TimerLib.h>
 #include <Library/DebugLib.h>
-#include <Library/UefiBootServicesTableLib.h>
-#include <Protocol/GraphicsOutput.h>
 
 #include <Protocol/SimpleTextIn.h>
 
-//
-// SC8830 keypad controller (physical address).  Register offsets follow the
-// Spreadtrum "sci-keypad" driver.
-//
-#define SPRD_KPD_BASE              0x40250000UL
-#define KPD_KEY_STATUS             0x002C
+#include "KeypadMatrix.h"
+#include "SprdPowerKey.h"
 
 //
-// KPD_KEY_STATUS holds up to four simultaneously pressed keys, one byte each:
-//   bit 7    : slot valid
-//   bits 6:4 : column
-//   bits 3:0 : row
-// A slot that does not decode to a (row, col) listed in the key table is
-// ignored, so a wrong assumption here can never produce phantom key presses.
-//
-#define KPD_SLOT_COUNT             4
-#define KPD_SLOT_VALID             0x80
+// SC8830 keypad and AON clock registers, from Samsung's sc_keypad.c.
+// DTS selects rows 0/1 and columns 0/1/2.
+#define SPRD_KPD_BASE              0x40250000UL
+#define SPRD_AON_APB_BASE          0x402E0000UL
+#define AON_APB_EB0                (SPRD_AON_APB_BASE + 0x00)
+#define AON_APB_RST0               (SPRD_AON_APB_BASE + 0x08)
+#define AON_APB_RTC_EB             (SPRD_AON_APB_BASE + 0x10)
+#define KPD_CLOCK_BIT              BIT8
+#define KPD_RTC_CLOCK_BIT          BIT1
+#define KPD_CTRL                   0x00
+#define KPD_INT_EN                 0x04
+#define KPD_INT_RAW                0x08
+#define KPD_INT_CLR                0x10
+#define KPD_POLARITY               0x18
+#define KPD_DEBOUNCE_CNT           0x1C
+#define KPD_LONG_KEY_CNT           0x20
+#define KPD_SLEEP_CNT              0x24
+#define KPD_CLK_DIV_CNT            0x28
+#define KPD_KEY_STATUS             0x2C
+#define KPD_ALL_INTERRUPTS         0xFFF
+#define KPD_PRESS_RELEASE_MASK     0xFF
+#define KPD_CTRL_GOYAVE            (0x30000 | 0x700 | BIT1 | BIT0)
+
+// The DXE driver polls the state instead of handling keypad IRQs. Program
+// the scanner as in the kernel, but leave keypad interrupts masked.
+STATIC
+VOID
+InitializeMatrix (
+  VOID
+  )
+{
+  MmioOr32 (AON_APB_RST0, KPD_CLOCK_BIT);
+  MicroSecondDelay (2000);
+  MmioAnd32 (AON_APB_RST0, ~KPD_CLOCK_BIT);
+  MmioOr32 (AON_APB_EB0, KPD_CLOCK_BIT);
+  MmioOr32 (AON_APB_RTC_EB, KPD_RTC_CLOCK_BIT);
+  MmioWrite32 (SPRD_KPD_BASE + KPD_INT_EN, 0);
+  MmioWrite32 (SPRD_KPD_BASE + KPD_INT_CLR, KPD_ALL_INTERRUPTS);
+  MmioWrite32 (SPRD_KPD_BASE + KPD_POLARITY, 0xFFFF);
+  MmioWrite32 (SPRD_KPD_BASE + KPD_CLK_DIV_CNT, 1);
+  MmioWrite32 (SPRD_KPD_BASE + KPD_LONG_KEY_CNT, 0xC);
+  MmioWrite32 (SPRD_KPD_BASE + KPD_DEBOUNCE_CNT, 5);
+  MmioWrite32 (SPRD_KPD_BASE + KPD_SLEEP_CNT, 32767);
+  MmioWrite32 (SPRD_KPD_BASE + KPD_CTRL, KPD_CTRL_GOYAVE);
+}
 
 #define HOME_GPIO                  113     // gpio_keys: gpio 0x71, active low
 #define NO_GPIO                    0xFFFF
@@ -102,6 +133,8 @@ KeyDefInit (
   LibKeyInitializeKeyContext (&Key->Context);
   Key->Context.KeyData.Key.ScanCode    = Key->ScanCode;
   Key->Context.KeyData.Key.UnicodeChar = Key->UnicodeChar;
+  // These physical keys have no modifier keys; report a valid, unshifted state.
+  Key->Context.KeyData.KeyState.KeyShiftState = EFI_SHIFT_STATE_VALID;
 }
 
 RETURN_STATUS
@@ -111,6 +144,9 @@ KeypadDeviceImplConstructor (
   )
 {
   UINTN  Index;
+
+  InitializeMatrix ();
+  SprdPowerKeyInitialize ();
 
   for (Index = 0; Index < ARRAY_SIZE (mKeys); Index++) {
     KeyDefInit (&mKeys[Index]);
@@ -138,152 +174,6 @@ KeypadDeviceImplReset (
   return EFI_SUCCESS;
 }
 
-/**
-  Debug aid that does not depend on the text console: draws the 32 bits of a
-  register as squares at the top-right of the screen on a black strip
-  (white = 1, dark red = 0, bit 31 on the left, a wider gap between nibbles).
-  Row 0 = KEY_STATUS (0x2C), row 1 = INT_RAW (0x08), row 2/3 = the same two
-  registers XOR their idle baseline (green = bit differs from idle).
-  Only redrawn on change.
-**/
-STATIC
-VOID
-ShowBits (
-  IN UINTN   Row,
-  IN UINT32  Value
-  )
-{
-  STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop = NULL;
-  STATIC UINT32                        Shown[4] = { 0xA5A5A5A5, 0xA5A5A5A5, 0xA5A5A5A5, 0xA5A5A5A5 };
-  EFI_GRAPHICS_OUTPUT_BLT_PIXEL        Pix;
-  UINTN                                Bit;
-  UINTN                                X0;
-  UINTN                                X;
-  UINTN                                Y;
-
-  #define CELL   24
-  #define GAP    4
-  #define NGAP   8
-  #define TOTAL  (32 * (CELL + GAP) + 7 * NGAP)
-
-  if (Row > 3) {
-    return;
-  }
-
-  if (Gop == NULL) {
-    if (gBS == NULL ||
-        EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop))) {
-      Gop = NULL;
-      return;
-    }
-  }
-
-  if (Gop->Mode == NULL || Gop->Mode->Info == NULL ||
-      Gop->Mode->Info->HorizontalResolution < TOTAL + 8) {
-    return;
-  }
-
-  if (Shown[Row] == Value) {
-    return;
-  }
-
-  Shown[Row] = Value;
-
-  X0 = Gop->Mode->Info->HorizontalResolution - TOTAL - 4;
-  Y  = 4 + Row * (CELL + 8);
-
-  // black backing strip so console text cannot be confused with the squares
-  Pix.Red = 0; Pix.Green = 0; Pix.Blue = 0; Pix.Reserved = 0;
-  Gop->Blt (Gop, &Pix, EfiBltVideoFill, 0, 0, X0 - 2, Y - 2, TOTAL + 4, CELL + 4, 0);
-
-  X = X0;
-  for (Bit = 0; Bit < 32; Bit++) {
-    if (Row >= 2) {
-      // rows 2/3: bits that differ from the idle baseline -> green
-      if ((Value >> (31 - Bit)) & 1) {
-        Pix.Red = 0;  Pix.Green = 255; Pix.Blue = 0;
-      } else {
-        Pix.Red = 40; Pix.Green = 40;  Pix.Blue = 40;
-      }
-    } else if ((Value >> (31 - Bit)) & 1) {
-      Pix.Red = 255; Pix.Green = 255; Pix.Blue = 255;
-    } else {
-      Pix.Red = 100; Pix.Green = 0;   Pix.Blue = 0;
-    }
-
-    Gop->Blt (Gop, &Pix, EfiBltVideoFill, 0, 0, X, Y, CELL, CELL, 0);
-    X += CELL + GAP;
-    if ((Bit & 3) == 3) {
-      X += NGAP;
-    }
-  }
-}
-
-/**
-  Returns a bitmap of the matrix positions currently pressed.
-  Bit (Row * 4 + Col) is set for a pressed (Row, Col).
-**/
-STATIC
-UINT32
-ReadMatrix (
-  VOID
-  )
-{
-  UINT32  Status;
-  UINT32  Pressed;
-  UINTN   Slot;
-  UINT32  V;
-
-  Status = MmioRead32 (SPRD_KPD_BASE + KPD_KEY_STATUS);
-
-  //
-  // All ones means the block is not clocked / the bus returned garbage.
-  //
-  if (Status == 0xFFFFFFFF) {
-    return 0;
-  }
-
-  Pressed = 0;
-  for (Slot = 0; Slot < KPD_SLOT_COUNT; Slot++) {
-    V = (Status >> (8 * Slot)) & 0xFF;
-    if ((V & KPD_SLOT_VALID) != 0) {
-      UINT32  Row = V & 0xF;
-      UINT32  Col = (V >> 4) & 0x7;
-
-      if (Row < 2 && Col < 4) {
-        Pressed |= 1U << (Row * 4 + Col);
-      }
-    }
-  }
-
-  {
-    STATIC UINT32  Poll = 0;
-    STATIC UINT32  Base0 = 0;
-    STATIC UINT32  Base1 = 0;
-    UINT32         Raw;
-
-    Raw = MmioRead32 (SPRD_KPD_BASE + 0x8);
-
-    // Capture the "idle" baseline once, ~500 polls after start (no key held then)
-    if (Poll < 600) {
-      Poll++;
-      if (Poll == 500) {
-        Base0 = Status;
-        Base1 = Raw;
-      }
-    }
-
-    ShowBits (0, Status);
-    ShowBits (1, Raw);
-    if (Poll >= 500) {
-      ShowBits (2, Status ^ Base0);
-      ShowBits (3, Raw ^ Base1);
-    }
-  }
-
-  return Pressed;
-}
-
 EFI_STATUS
 KeypadDeviceImplGetKeys (
   IN KEYPAD_DEVICE_PROTOCOL  *This,
@@ -292,29 +182,58 @@ KeypadDeviceImplGetKeys (
   )
 {
   UINT32   Matrix;
+  UINT32   Status;
+  UINT32   Edges;
+  UINT32   Taps;
   UINTN    Index;
   UINTN    P;
   BOOLEAN  IsPressed;
 
-  Matrix = ReadMatrix ();
+  // Power is a separate input from Home and the keypad matrix.
+  if (SprdPowerKeyReleased (Delta)) {
+    EFI_KEY_DATA Select = {
+      { SCAN_NULL, CHAR_CARRIAGE_RETURN },
+      { EFI_SHIFT_STATE_VALID, 0 },
+    };
+    KeypadReturnApi->PushEfikeyBufTail (KeypadReturnApi, &Select);
+  }
+
+  // Read the latched edges before the matching slot data, as in sc_keypad.c.
+  Edges = MmioRead32 (SPRD_KPD_BASE + KPD_INT_RAW);
+  Status = MmioRead32 (SPRD_KPD_BASE + KPD_KEY_STATUS);
+  if (Edges == MAX_UINT32 || Status == MAX_UINT32) {
+    return EFI_NOT_READY;
+  }
+
+  Edges &= KPD_PRESS_RELEASE_MASK;
+  if (Edges != 0) {
+    MmioWrite32 (SPRD_KPD_BASE + KPD_INT_CLR, Edges);
+  }
+  Matrix = DecodeKeypadMatrix (Status);
+  Taps = DecodeKeypadTaps (Status, Edges);
 
   for (Index = 0; Index < ARRAY_SIZE (mKeys); Index++) {
     KEY_DEF  *Key = &mKeys[Index];
-
-    IsPressed = FALSE;
+    UINT32   KeyMask = 0;
 
     for (P = 0; P < Key->NumPos; P++) {
-      if ((Matrix & (1U << (Key->Pos[P].Row * 4 + Key->Pos[P].Col))) != 0) {
-        IsPressed = TRUE;
-      }
+      KeyMask |= 1U << (Key->Pos[P].Row * 4 + Key->Pos[P].Col);
+    }
+    IsPressed = (Matrix & KeyMask) != 0;
+
+    if (Key->Gpio == HOME_GPIO) {
+      IsPressed = IsPressed || !SprdGpioRead (Key->Gpio);
     }
 
-    if (!IsPressed && (Key->Gpio != NO_GPIO)) {
-      // gpio_keys entry is active low
-      IsPressed = !SprdGpioRead (Key->Gpio);
+    // A complete tap between polls still has both edge bits set. If the
+    // press was already seen, the normal release path emits it once.
+    if (!IsPressed && (Taps & KeyMask) != 0 &&
+        Key->Context.State != KEYSTATE_PRESSED) {
+      LibKeyUpdateKeyStatus (&Key->Context, KeypadReturnApi, TRUE, 0);
+      LibKeyUpdateKeyStatus (&Key->Context, KeypadReturnApi, FALSE, 0);
+    } else {
+      LibKeyUpdateKeyStatus (&Key->Context, KeypadReturnApi, IsPressed, Delta);
     }
-
-    LibKeyUpdateKeyStatus (&Key->Context, KeypadReturnApi, IsPressed, Delta);
   }
 
   return EFI_SUCCESS;

@@ -31,7 +31,6 @@
 #include <Protocol/LoadedImage.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Guid/EventGroup.h>
-#include <Guid/TtyTerm.h>
 #include <Configuration/BootDevices.h>
 
 #include "PlatformBm.h"
@@ -42,109 +41,7 @@ STATIC CONST EFI_GUID  mGoyaveDiagnosticsFileGuid = {
 
 #define DP_NODE_LEN(Type) { (UINT8)sizeof (Type), (UINT8)(sizeof (Type) >> 8) }
 
-#pragma pack (1)
-typedef struct {
-  VENDOR_DEVICE_PATH         SerialDxe;
-  UART_DEVICE_PATH           Uart;
-  VENDOR_DEFINED_DEVICE_PATH TermType;
-  EFI_DEVICE_PATH_PROTOCOL   End;
-} PLATFORM_SERIAL_CONSOLE;
-#pragma pack ()
-
-typedef struct {
-  VENDOR_DEVICE_PATH            Custom;
-  USB_DEVICE_PATH               Hub;
-  USB_DEVICE_PATH               Dev;
-  EFI_DEVICE_PATH_PROTOCOL      EndDevicePath;
-} PLATFORM_USB_DEV;
-
-#define DW_USB_DXE_FILE_GUID { \
-          0x4bf1704c, 0x03f4, 0x46d5, \
-          { 0xbc, 0xa6, 0x82, 0xfa, 0x58, 0x0b, 0xad, 0xfd } \
-          }
-
-STATIC PLATFORM_USB_DEV mUsbHubPort = {
-  //
-  // VENDOR_DEVICE_PATH DwUsbHostDxe
-  //
-  {
-    { HARDWARE_DEVICE_PATH, HW_VENDOR_DP, DP_NODE_LEN (VENDOR_DEVICE_PATH) },
-    DW_USB_DXE_FILE_GUID
-  },
-
-  //
-  // USB_DEVICE_PATH Hub
-  //
-  {
-    { MESSAGING_DEVICE_PATH, MSG_USB_DP, DP_NODE_LEN (USB_DEVICE_PATH) },
-    0, 0
-  },
-
-  //
-  // USB_DEVICE_PATH Dev
-  //
-  {
-    { MESSAGING_DEVICE_PATH, MSG_USB_DP, DP_NODE_LEN (USB_DEVICE_PATH) },
-    1, 0
-  },
-
-  //
-  // EFI_DEVICE_PATH_PROTOCOL End
-  //
-  {
-    END_DEVICE_PATH_TYPE, END_ENTIRE_DEVICE_PATH_SUBTYPE,
-    DP_NODE_LEN (EFI_DEVICE_PATH_PROTOCOL)
-  }
-};
-
-#define SERIAL_DXE_FILE_GUID { \
-          0xD3987D4B, 0x971A, 0x435F, \
-          { 0x8C, 0xAF, 0x49, 0x67, 0xEB, 0x62, 0x72, 0x41 } \
-          }
-
-STATIC PLATFORM_SERIAL_CONSOLE mSerialConsole = {
-  //
-  // VENDOR_DEVICE_PATH SerialDxe
-  //
-  {
-    { HARDWARE_DEVICE_PATH, HW_VENDOR_DP, DP_NODE_LEN (VENDOR_DEVICE_PATH) },
-    SERIAL_DXE_FILE_GUID
-  },
-
-  //
-  // UART_DEVICE_PATH Uart
-  //
-  {
-    { MESSAGING_DEVICE_PATH, MSG_UART_DP, DP_NODE_LEN (UART_DEVICE_PATH) },
-    0,                                      // Reserved
-    FixedPcdGet64 (PcdUartDefaultBaudRate), // BaudRate
-    FixedPcdGet8 (PcdUartDefaultDataBits),  // DataBits
-    FixedPcdGet8 (PcdUartDefaultParity),    // Parity
-    FixedPcdGet8 (PcdUartDefaultStopBits)   // StopBits
-  },
-
-  //
-  // VENDOR_DEFINED_DEVICE_PATH TermType
-  //
-  {
-    {
-      MESSAGING_DEVICE_PATH, MSG_VENDOR_DP,
-      DP_NODE_LEN (VENDOR_DEFINED_DEVICE_PATH)
-    }
-    //
-    // Guid to be filled in dynamically
-    //
-  },
-
-  //
-  // EFI_DEVICE_PATH_PROTOCOL End
-  //
-  {
-    END_DEVICE_PATH_TYPE, END_ENTIRE_DEVICE_PATH_SUBTYPE,
-    DP_NODE_LEN (EFI_DEVICE_PATH_PROTOCOL)
-  }
-};
-
+EFI_STATUS EFIAPI PlatformShowStartupMenu (VOID);
 
 #pragma pack (1)
 typedef struct {
@@ -323,14 +220,17 @@ ConsoleSetBestMode (
 )
 {
   EFI_STATUS Status;
-  UINT32     ModeNumber;
-  UINT32     BestMode = 0;
+  INT32      ModeNumber;
+  INT32      BestMode = 0;
   UINTN      BestModeCells = 0;
   UINTN      Columns, Rows;
 
   //
   // Find the highest resolution supported.
   //
+  if ((Console == NULL) || (Console->Mode == NULL)) {
+    return EFI_NOT_READY;
+  }
   for (ModeNumber = 0; ModeNumber < Console->Mode->MaxMode; ModeNumber++) {
     Status = Console->QueryMode (
                        Console,
@@ -338,8 +238,8 @@ ConsoleSetBestMode (
                        &Columns,
                        &Rows
                        );
-    UINTN Cells = Columns * Rows;
     if (!EFI_ERROR (Status)) {
+      UINTN Cells = Columns * Rows;
       if (Cells > BestModeCells) {
         BestModeCells = Cells;
         BestMode = ModeNumber;
@@ -347,9 +247,10 @@ ConsoleSetBestMode (
     }
   }
 
-  Status = Console->SetMode (Console, BestMode);
-
-  return Status;
+  if (BestModeCells == 0) {
+    return EFI_UNSUPPORTED;
+  }
+  return (Console->Mode->Mode == BestMode) ? EFI_SUCCESS : Console->SetMode (Console, BestMode);
 }
 
 STATIC
@@ -483,15 +384,15 @@ PlatformRegisterFvBootOption (
 }
 
 
-// Make installed Windows Boot Manager discoverable without a persistent Boot####
+// Make installed EFI loaders discoverable without a persistent Boot####
 // variable. Keep it a manual entry while the board's OS handoff is experimental.
 STATIC
 VOID
-PlatformRegisterWindowsBootOptions (
-  VOID
+PlatformRegisterFileBootOptions (
+  IN CHAR16 *LoaderPath,
+  IN CHAR16 *Description
   )
 {
-  STATIC CHAR16 WindowsPath[] = L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi";
   EFI_STATUS                       Status;
   EFI_HANDLE                       *Handles;
   UINTN                            HandleCount;
@@ -522,17 +423,17 @@ PlatformRegisterWindowsBootOptions (
       continue;
     }
 
-    Status = Root->Open (Root, &File, WindowsPath, EFI_FILE_MODE_READ, 0);
+    Status = Root->Open (Root, &File, LoaderPath, EFI_FILE_MODE_READ, 0);
     Root->Close (Root);
     if (EFI_ERROR (Status)) {
       continue;
     }
 
     File->Close (File);
-    Path = FileDevicePath (Handles[Index], WindowsPath);
+    Path = FileDevicePath (Handles[Index], LoaderPath);
     if (Path != NULL) {
       PlatformRegisterBootOption (
-        Path, L"Windows Boot Manager (experimental)", LOAD_OPTION_ACTIVE | LOAD_OPTION_CATEGORY_APP
+        Path, Description, LOAD_OPTION_ACTIVE | LOAD_OPTION_CATEGORY_APP
         );
       FreePool (Path);
     }
@@ -558,7 +459,12 @@ PlatformRegisterSetupKey(
   SetupKey.ScanCode    = SCAN_UP;
   SetupKey.UnicodeChar = CHAR_NULL;
   Status = EfiBootManagerGetBootManagerMenu(&BootOption);
-  ASSERT_EFI_ERROR(Status);
+  if (EFI_ERROR (Status)) {
+    if (Status != EFI_NOT_FOUND) {
+      EfiBootManagerFreeLoadOption (&BootOption);
+    }
+    return;
+  }
   Status = EfiBootManagerAddKeyOptionVariable(
       NULL, 
       (UINT16) BootOption.OptionNumber, 
@@ -566,7 +472,10 @@ PlatformRegisterSetupKey(
       &SetupKey, 
       NULL
   );
-  ASSERT (Status == EFI_SUCCESS || Status == EFI_ALREADY_STARTED);
+  EfiBootManagerFreeLoadOption (&BootOption);
+  if (EFI_ERROR (Status) && (Status != EFI_ALREADY_STARTED)) {
+    DEBUG ((DEBUG_WARN, "Volume Up shortcut unavailable: %r\n", Status));
+  }
 }
 
 
@@ -609,7 +518,7 @@ PlatformBootManagerBeforeConsole (
   // Now add the device path of all handles with GOP on them to ConOut and
   // ErrOut.
   //
-  FilterAndProcess (&gEfiGraphicsOutputProtocolGuid, NULL, AddOutput);
+  FilterAndProcess (&gEfiGraphicsOutputProtocolGuid, HasPhysicalDevicePath, AddOutput);
 
   //
   // Add the hardcoded short-form USB keyboard device path to ConIn.
@@ -625,19 +534,6 @@ PlatformBootManagerBeforeConsole (
   FilterAndProcess (&gEfiAbsolutePointerProtocolGuid, HasPhysicalDevicePath, AddInput);
   // Register setup key then
   PlatformRegisterSetupKey();
-
-  //
-  // Add the hardcoded serial console device path to ConIn, ConOut, ErrOut.
-  //
-  ASSERT (FixedPcdGet8 (PcdDefaultTerminalType) == 4);
-  CopyGuid (&mSerialConsole.TermType.Guid, &gEfiTtyTermGuid);
-
-  EfiBootManagerUpdateConsoleVariable (ConIn,
-    (EFI_DEVICE_PATH_PROTOCOL *)&mSerialConsole, NULL);
-  EfiBootManagerUpdateConsoleVariable (ConOut,
-    (EFI_DEVICE_PATH_PROTOCOL *)&mSerialConsole, NULL);
-  EfiBootManagerUpdateConsoleVariable (ErrOut,
-    (EFI_DEVICE_PATH_PROTOCOL *)&mSerialConsole, NULL);
 
   //
   // Signal EndOfDxe PI Event
@@ -667,14 +563,14 @@ PlatformBootManagerAfterConsole (
   VOID
   )
 {
-  ConsoleSetBestMode(gST->ConOut);
   ESRT_MANAGEMENT_PROTOCOL      *EsrtManagement;
   EFI_STATUS                    Status;
 
   //
-  // Show the splash screen.
+  // Use text so a slow storage probe is distinguishable from a blank screen.
   //
-  Status = BootLogoEnableLogo ();
+  ConsoleSetBestMode (gST->ConOut);
+  Print (L"Goyave UEFI: connecting devices...\r\n");
 
   //
   // Connect the rest of the devices.
@@ -693,8 +589,10 @@ PlatformBootManagerAfterConsole (
     DEBUG((DEBUG_INFO, "ProcessCapsules returned %r\n", Status));
   }
 
+  Print (L"Scanning filesystems for ARM EFI loaders...\r\n");
   EfiBootManagerRefreshAllBootOption ();
-  PlatformRegisterWindowsBootOptions ();
+  PlatformRegisterFileBootOptions (L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi", L"Windows Boot Manager (experimental)");
+  PlatformRegisterFileBootOptions (L"\\EFI\\Linux\\grubarm.efi", L"Linux (ARM GRUB)");
 
   //	
   // Register UEFI Shell	
@@ -707,6 +605,14 @@ PlatformBootManagerAfterConsole (
     L"Goyave Diagnostics",
     LOAD_OPTION_ACTIVE | LOAD_OPTION_CATEGORY_APP
     );
+
+  if (GetBootModeHob () != BOOT_ON_FLASH_UPDATE) {
+    Print (L"Opening setup: Volume +/- to move, Home to select.\r\n");
+    Status = PlatformShowStartupMenu ();
+    if (EFI_ERROR (Status)) {
+      Print (L"Setup returned %r. Continuing normal boot.\r\n", Status);
+    }
+  }
 }
 
 /**
@@ -761,49 +667,30 @@ PlatformBootManagerUnableToBoot (
   VOID
   )
 {
-  EFI_STATUS                   Status;
-  EFI_INPUT_KEY                Key;
-  EFI_BOOT_MANAGER_LOAD_OPTION BootManagerMenu;
-  UINTN                        Index;
+  EFI_STATUS Status;
+  EFI_INPUT_KEY Key;
+  UINTN Index;
 
-  //
-  // BootManagerMenu doesn't contain the correct information when return status
-  // is EFI_NOT_FOUND.
-  //
-  Status = EfiBootManagerGetBootManagerMenu (&BootManagerMenu);
-  if (EFI_ERROR (Status)) {
-    return;
-  }
-  //
-  // Normally BdsDxe does not print anything to the system console, but this is
-  // a last resort -- the end-user will likely not see any DEBUG messages
-  // logged in this situation.
-  //
-  // AsciiPrint() will NULL-check gST->ConOut internally. We check gST->ConIn
-  // here to see if it makes sense to request and wait for a keypress.
-  //
-  if (gST->ConIn != NULL) {
-    AsciiPrint (
-      "%a: No bootable option or device was found.\n"
-      "%a: Press any key to enter the Boot Manager Menu.\n",
-      gEfiCallerBaseName,
-      gEfiCallerBaseName
-      );
+  // Do not spin on a missing menu or repeatedly launch a failing application.
+  while ((gST->ConIn != NULL) && (gST->ConIn->WaitForKey != NULL)) {
+    Print (L"No bootable option succeeded. Press a key to retry setup.\r\n");
     Status = gBS->WaitForEvent (1, &gST->ConIn->WaitForKey, &Index);
-    ASSERT_EFI_ERROR (Status);
-    ASSERT (Index == 0);
-
-    //
-    // Drain any queued keys.
-    //
-    while (!EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
-      //
-      // just throw away Key
-      //
+    if (EFI_ERROR (Status)) {
+      Print (L"Input failed: %r\r\n", Status);
+      return;
+    }
+    Status = gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
+    if (Status == EFI_NOT_READY) {
+      continue;
+    }
+    if (EFI_ERROR (Status)) {
+      Print (L"Input failed: %r\r\n", Status);
+      return;
+    }
+    Status = PlatformShowStartupMenu ();
+    if (EFI_ERROR (Status)) {
+      Print (L"Setup failed: %r\r\n", Status);
     }
   }
-
-  for (;;) {
-    EfiBootManagerBoot (&BootManagerMenu);
-  }
+  Print (L"No console input available.\r\n");
 }

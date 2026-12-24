@@ -9,6 +9,9 @@
 
 [Sources.common]
   KeypadDeviceImplLib.c
+  KeypadMatrix.h
+  SprdPowerKey.c
+  SprdPowerKey.h
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -21,7 +24,3 @@
   DebugLib
   TimerLib
   IoLib
-  UefiBootServicesTableLib
-
-[Protocols]
-  gEfiGraphicsOutputProtocolGuid
