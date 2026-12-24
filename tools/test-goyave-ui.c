@@ -63,6 +63,13 @@ static void TestReports (void) {
   Mms[0] = 0x21;
   assert (DecodeMelfas (Mms, sizeof (Mms), &Id, &Point) == TouchRelease && Id == 0);
   assert (DecodeMelfas (Mms, 3, &Id, &Point) == TouchCancel);
+  Mms[0] = 0xa1;
+  assert (DecodeMelfas (Mms, sizeof (Mms), &Id, &Point) == TouchContact);
+  UINT8 Noise = 0x0e;
+  assert (DecodeMelfas (&Noise, 1, &Id, &Point) == TouchNoReport && Id == 1);
+  assert (DecodeMelfas (Mms, 3, &Id, &Point) == TouchCancel && Id == 0);
+  Mms[0] = 0x21;
+  assert (DecodeMelfas (Mms, sizeof (Mms), &Id, &Point) == TouchRelease && Id == 0);
 
   assert (TouchNavigationKey ((TOUCH_POINT){ 200, 250 }, (TOUCH_POINT){ 210, 260 }).UnicodeChar == '\r');
   assert (TouchNavigationKey ((TOUCH_POINT){ 200, 250 }, (TOUCH_POINT){ 210, 120 }).ScanCode == SCAN_UP);

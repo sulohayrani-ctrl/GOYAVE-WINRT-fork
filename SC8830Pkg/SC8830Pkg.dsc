@@ -198,6 +198,7 @@
   #
   MdeModulePkg/Core/Dxe/DxeMain.inf {
     <LibraryClasses>
+      DebugLib|SC8830Pkg/Library/FramebufferDebugLib/FramebufferDebugLib.inf
       SerialPortLib|SC8830Pkg/Library/FrameBufferSerialPortLib/FrameBufferSerialPortDxeCore.inf
       PcdLib|MdePkg/Library/BasePcdLibNull/BasePcdLibNull.inf
       NULL|MdeModulePkg/Library/DxeCrc32GuidedSectionExtractLib/DxeCrc32GuidedSectionExtractLib.inf
@@ -211,7 +212,11 @@
   #
   # Architectural Protocols
   #
-  ArmPkg/Drivers/CpuDxe/CpuDxe.inf
+  ArmPkg/Drivers/CpuDxe/CpuDxe.inf {
+    <LibraryClasses>
+      DebugLib|SC8830Pkg/Library/FramebufferDebugLib/FramebufferDebugLib.inf
+      SerialPortLib|SC8830Pkg/Library/FrameBufferSerialPortLib/FrameBufferSerialPortCpuDxe.inf
+  }
   MdeModulePkg/Core/RuntimeDxe/RuntimeDxe.inf
   MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf
   MdeModulePkg/Universal/CapsuleRuntimeDxe/CapsuleRuntimeDxe.inf

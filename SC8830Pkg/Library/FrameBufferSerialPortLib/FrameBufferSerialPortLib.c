@@ -23,11 +23,16 @@ STATIC BOOLEAN mGraphicsOwnsDisplay;
 #define HEIGHT FixedPcdGet32 (PcdMipiFrameBufferHeight)
 #define ROW_BYTES (STRIDE * FONT_HEIGHT * sizeof (UINT16))
 #define CELL_WIDTH (FONT_WIDTH + 1)
+#define TEXT_ROWS (HEIGHT / FONT_HEIGHT)
+#define CRASH_ROW ((TEXT_ROWS > 20) ? TEXT_ROWS - 20 : 0)
 
 STATIC UINT16 *CONST mPixels = (UINT16 *)(UINTN)FixedPcdGet32 (PcdMipiFrameBufferAddress);
 STATIC UINTN mColumn;
 STATIC UINTN mRow;
 STATIC BOOLEAN mNewLine = TRUE;
+#if defined(GOYAVE_DXE_CORE_TRACE) || defined(GOYAVE_CPU_DXE_TRACE)
+STATIC BOOLEAN mCrashArea;
+#endif
 
 RETURN_STATUS
 EFIAPI
@@ -49,6 +54,7 @@ UINTN
 WriteText (IN UINT8 *Buffer, IN UINTN Count, IN UINT16 Color)
 {
   BOOLEAN Interrupts = ArmGetInterruptState ();
+  UINTN FirstRow = 0;
   UINT16 *Dirty = NULL;
 
   ArmDisableInterrupts ();
@@ -59,7 +65,7 @@ WriteText (IN UINT8 *Buffer, IN UINTN Count, IN UINT16 Color)
     mGraphicsOwnsDisplay = Hob == NULL || GET_GUID_HOB_DATA_SIZE (Hob) < sizeof (BOOLEAN) ||
                            *(CONST BOOLEAN *)GET_GUID_HOB_DATA (Hob);
   }
-  if (mGraphicsOwnsDisplay) {
+  if (mGraphicsOwnsDisplay && (Color != FB_RGB565_YELLOW)) {
     if (Interrupts) {
       ArmEnableInterrupts ();
     }
@@ -69,6 +75,20 @@ WriteText (IN UINT8 *Buffer, IN UINTN Count, IN UINT16 Color)
     ResetFb ();
     mTraceStarted = TRUE;
   }
+  if (mGraphicsOwnsDisplay) {
+    FirstRow = CRASH_ROW;
+  }
+#elif defined(GOYAVE_CPU_DXE_TRACE)
+  FirstRow = CRASH_ROW;
+#endif
+#if defined(GOYAVE_DXE_CORE_TRACE) || defined(GOYAVE_CPU_DXE_TRACE)
+  if ((FirstRow != 0) && !mCrashArea) {
+    // Diagnostic output survives a broken ConOut. Leave the top of the UI alone.
+    mCrashArea = TRUE;
+    mRow = FirstRow;
+    mColumn = 0;
+    mNewLine = TRUE;
+  }
 #endif
   for (UINTN Index = 0; Index < Count; Index++) {
     UINT8 Ch = Buffer[Index];
@@ -77,7 +97,7 @@ WriteText (IN UINT8 *Buffer, IN UINTN Count, IN UINT16 Color)
       continue;
     }
     if (Ch == '\n') {
-      mRow = (mRow + 1) % (HEIGHT / FONT_HEIGHT);
+      mRow = (mRow + 1 < TEXT_ROWS) ? mRow + 1 : FirstRow;
       mColumn = 0;
       mNewLine = TRUE;
       continue;
@@ -86,7 +106,7 @@ WriteText (IN UINT8 *Buffer, IN UINTN Count, IN UINT16 Color)
       continue;
     }
     if (mColumn == STRIDE / CELL_WIDTH) {
-      mRow = (mRow + 1) % (HEIGHT / FONT_HEIGHT);
+      mRow = (mRow + 1 < TEXT_ROWS) ? mRow + 1 : FirstRow;
       mColumn = 0;
       mNewLine = TRUE;
     }
@@ -123,7 +143,11 @@ UINTN
 EFIAPI
 SerialPortWrite (IN UINT8 *Buffer, IN UINTN NumberOfBytes)
 {
+#ifdef GOYAVE_CPU_DXE_TRACE
+  return NumberOfBytes;
+#else
   return WriteText (Buffer, NumberOfBytes, FB_RGB565_WHITE);
+#endif
 }
 
 UINTN

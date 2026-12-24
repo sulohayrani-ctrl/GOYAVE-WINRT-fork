@@ -75,6 +75,9 @@ DecodeMelfas (
   if (Size == 0) {
     return TouchNoReport;
   }
+  if (Data[0] == 0x0e) { // Noise mode notification; keep the current contact.
+    return TouchNoReport;
+  }
   if ((Size > MMS_REPORT_SIZE) || (Size % 6 != 0)) {
     *ActiveId = 0;
     return TouchCancel;
@@ -97,7 +100,7 @@ DecodeMelfas (
     }
 
     if ((Data[Offset] & BIT7) == 0) {
-      if (*ActiveId == Id) {
+      if ((*ActiveId == Id) || (*ActiveId == 0)) {
         *ActiveId = 0;
         Result = TouchRelease;
       }
