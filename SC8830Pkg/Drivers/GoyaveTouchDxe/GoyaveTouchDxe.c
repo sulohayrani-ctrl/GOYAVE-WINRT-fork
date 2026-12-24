@@ -514,11 +514,18 @@ ProbeMelfas (VOID)
     mNodesX = Geometry[4];
     mNodesY = Geometry[5];
     GeometryOk = mRawWidth >= 128 && mRawWidth <= 4095 && mRawHeight >= 128 && mRawHeight <= 4095;
-    if ((mRawWidth == TOUCH_MAX_X || mRawWidth == TOUCH_MAX_X + 1) &&
-        (mRawHeight == TOUCH_MAX_Y || mRawHeight == TOUCH_MAX_Y + 1) &&
+    BOOLEAN LargeX = mRawWidth == TOUCH_MAX_X || mRawWidth == TOUCH_MAX_X + 1;
+    BOOLEAN SmallX = mRawWidth == TOUCH_MAX_Y || mRawWidth == TOUCH_MAX_Y + 1;
+    BOOLEAN LargeY = mRawHeight == TOUCH_MAX_X || mRawHeight == TOUCH_MAX_X + 1;
+    BOOLEAN SmallY = mRawHeight == TOUCH_MAX_Y || mRawHeight == TOUCH_MAX_Y + 1;
+
+    // Some MMS449 units return the documented idle code 0x05 while
+    // already reporting valid portrait geometry. The six-byte input
+    // records remain usable; don't require 0xa0 for a known panel shape.
+    if (((LargeX && SmallY) || (SmallX && LargeY)) &&
         mNodesX != 0 && mNodesX < 128 && mNodesY != 0 && mNodesY < 128) {
-      mMmsMaxX = TOUCH_MAX_X;
-      mMmsMaxY = TOUCH_MAX_Y;
+      mMmsMaxX = LargeX ? TOUCH_MAX_X : TOUCH_MAX_Y;
+      mMmsMaxY = LargeY ? TOUCH_MAX_X : TOUCH_MAX_Y;
       mMms449 = TRUE;
       return TRUE;
     }

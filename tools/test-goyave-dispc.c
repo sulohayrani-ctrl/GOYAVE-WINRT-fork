@@ -98,7 +98,7 @@ int main (void) {
   Registers[0x40 / 4] &= ~BIT2; // Bootloader chose per-pixel alpha.
   assert (DispcEnableBgrx (STOCK, BGRX, 1024, 600, &Previous) == EFI_SUCCESS);
   assert (Previous.Result == GoyaveBgrxActive && Registers[0x54 / 4] == 0xff);
-  assert (Registers[0xe4 / 4] == BGRX && Registers[0xe0 / 4] == 0x135);
+  assert (Registers[0xe4 / 4] == BGRX && Registers[0xe0 / 4] == 0x035);
   assert (Registers[0] == (BIT4 | BIT0));
   assert (DispcRestoreRgb565 (STOCK, &Previous));
   assert (Registers[0xe4 / 4] == STOCK && Registers[0xe0 / 4] == 0x251);
@@ -133,6 +133,7 @@ int main (void) {
   UpdateIrq = TRUE;
   assert (DispcEnableBgrx (STOCK, BGRX, 1024, 600, &Previous) == EFI_SUCCESS);
   assert (Previous.ConfirmedByIrq && Previous.AttemptInterrupt == 0x30);
+  assert (Registers[0x40 / 4] == 0x035); // Native byte order, no swap, opaque alpha.
   assert (DispcRestoreRgb565 (STOCK, &Previous));
   assert (Registers[0x44 / 4] == STOCK);
   return 0;

@@ -27,7 +27,6 @@
 #define OSD_RB_SWAP         BIT15
 #define OSD_RGB565          (5U << 4)
 #define OSD_ABGR8888        (3U << 4)
-#define OSD_REVERSE_BYTES   BIT8
 #define OSD_MODE_MASK       (OSD_FORMAT_MASK | OSD_ENDIAN_MASK | OSD_RB_SWAP)
 #define DISPC_REFRESH       BIT4
 #define DISPC_IF_MASK       (BIT1 | BIT2)
@@ -170,13 +169,12 @@ DispcEnableBgrx (
   Stock->LayerAlpha = MmioRead32 (OSD_ALPHA);
   // Match the vendor 32-bit scanout expansion setting.
   MmioWrite32 (DISPC_CTRL, Ctrl & ~(BIT16 | BIT17));
-  // Vendor ABGR scanout uses A,B,G,R byte order with R/B swap set.
-  // Reverse the four bytes and cancel that swap for B,G,R,reserved.
-  // Windows owns the reserved byte. Set opaque block alpha explicitly
-  // instead of interpreting that byte as per-pixel opacity.
+  // Keep native byte order and clear R/B swap. Reversing the bytes gave
+  // neutral GOP graphics a yellow-green tint on the SM-T116, consistent
+  // with the unused byte landing in a color channel. Use opaque block
+  // alpha so the reserved byte does not control opacity.
   MmioWrite32 (OSD_ALPHA, 0xff);
-  BOOLEAN Latched = ApplyMode ((Stock->LayerControl & ~OSD_MODE_MASK) | OSD_ABGR8888 |
-                                OSD_REVERSE_BYTES | OSD_BLOCK_ALPHA, BgrxBase,
+  BOOLEAN Latched = ApplyMode ((Stock->LayerControl & ~OSD_MODE_MASK) | OSD_ABGR8888 | OSD_BLOCK_ALPHA, BgrxBase,
                                 Stock->InitialShadow == 0 && Stock->InitialLayerShadow == 0,
                                 &Stock->ConfirmedByIrq);
   Stock->AttemptShadow = MmioRead32 (SHADOW_OSD_BASE);

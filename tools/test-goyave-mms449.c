@@ -14,8 +14,10 @@ static const UINT8 Replies[] = {
   0xa0,                                          // MIP ready code
 #ifdef GOYAVE_SM_T116_1GB
   0, 0, 0, 0, 0, 0, 0, 0xa0,                    // no geometry, valid ready code
-  0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff            // no geometry or valid controller identity
+  0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff,           // no geometry or valid controller identity
 #endif
+  0x58, 0x02, 0x00, 0x04, 18, 30, 0,             // SM-T116 portrait geometry
+  6, 0xc1, 0x10, 0x40, 0x2c, 7, 12             // contact at raw X=64, Y=300
 };
 UINT32 EFIAPI MmioRead32 (UINTN Address) {
   return Address == I2C1_BASE + I2C_CTL ? I2CCTL_INT : Reply;
@@ -57,6 +59,13 @@ int main (void) {
   mMms449 = FALSE;
   assert (!ProbeMelfas () && !mMms449 && !mGeometryFromDt);
 #endif
+  mMms449 = FALSE;
+  UINTN PortraitProbeStart = DataIndex;
+  assert (ProbeMelfas () && mMms449 && !mGeometryFromDt);
+  assert (DataIndex == PortraitProbeStart + 7); // No ready-status gate for the known panel.
+  assert (mRawWidth == 600 && mRawHeight == 1024 && mNodesX == 18 && mNodesY == 30);
+  assert (mMmsMaxX == 599 && mMmsMaxY == 1023);
+  assert (ReadTouch (&Point) == TouchContact && Point.X == 300 && Point.Y == 535);
   assert (DataIndex == sizeof (Replies));
   return 0;
 }

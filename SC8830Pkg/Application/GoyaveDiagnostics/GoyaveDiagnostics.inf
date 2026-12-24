@@ -25,6 +25,7 @@
 [LibraryClasses]
   BaseLib
   ArmLib
+  IoLib
   CacheMaintenanceLib
   DevicePathLib
   PrintLib

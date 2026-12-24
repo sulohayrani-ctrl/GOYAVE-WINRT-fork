@@ -102,7 +102,13 @@ Setup now opens first. Choose **Boot Manager**. Move with Volume +/− and selec
 
 <!-- coderabbit-ai-generated-section:v1:99bd160f9920c04237cd4f73d2e13064bea057c0a0a393c56eab121932919f98 -->
 
-- **Display and ACPI** shows the current framebuffer, the bootloader's programmed and shadow addresses, the reason for any 32-bit fallback, and the GTDT and ARM counter status. The MELFAS DT's 24-bit panel bus is separate from framebuffer format. A working counter is required before firmware advertises GTDT. On controllers whose shadow registers both read zero, the graphics test requires a fresh display update interrupt and matching programmed address and format. A stale interrupt or a failed update leaves GOP in the real RGB565 mode. The Diagnostics screen reports whether 32-bit mode was confirmed this way and shows the MMS449 raw geometry and readiness byte.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:5d3b70046620b7573df6ad134a2b562e79b6a692d48a981a2b82c46ff7815fbb -->
+
+- **Display and ACPI** shows the current framebuffer, the bootloader's programmed and shadow addresses, the reason for any 32-bit fallback, and the GTDT and ARM counter status. The MELFAS DT's 24-bit panel bus is separate from framebuffer format. A working counter is required before firmware advertises GTDT. On controllers whose shadow registers both read zero, the graphics test requires a fresh display update interrupt and matching programmed address and format. A stale interrupt or a failed update leaves GOP in the real RGB565 mode. The screen also shows the MMS449 raw geometry and probe result. If the CPU reports an ARM generic timer, Diagnostics compares the counter against the 1 kHz Spreadtrum system counter even when the frequency register reads zero. The measurement does not change the ACPI tables.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 - **Timer and storage** shows firmware timer events and disks. The firmware's Spreadtrum timer test does not prove Windows has a usable ARM timer.

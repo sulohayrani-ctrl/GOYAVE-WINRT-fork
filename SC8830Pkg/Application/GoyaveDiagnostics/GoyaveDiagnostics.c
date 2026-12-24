@@ -9,6 +9,7 @@
 #include <PiDxe.h>
 #include <Library/BaseLib.h>
 #include <Library/ArmLib.h>
+#include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
@@ -21,6 +22,40 @@
 #include <Library/HobLib.h>
 #include <Guid/GoyaveFramebufferHandoff.h>
 #include <Guid/GoyaveTouchHandoff.h>
+
+STATIC
+VOID
+ShowCounter (
+  VOID
+  )
+{
+  if (ArmIsArchTimerImplemented () == 0) {
+    Print (L"ARM generic timer: not reported by the CPU.\n");
+    return;
+  }
+  UINT32 Frequency = ArmReadCntFrq ();
+  UINT64 Counter = ArmReadCntPct ();
+  UINT32 Reference = MmioRead32 (0x40230004U); // Spreadtrum 1 kHz SYSCNT.
+  UINT32 Elapsed = 0;
+
+  // The physical counter is already read by this platform's TimerLib.
+  // Measure it independently of CNTFRQ, but never use the estimate to
+  // configure a privileged timer or advertise an unverified GTDT.
+  for (UINTN Poll = 0; (Poll < 200000) && (Elapsed < 16); Poll++) {
+    Elapsed = MmioRead32 (0x40230004U) - Reference;
+  }
+  UINT64 Ticks = ArmReadCntPct () - Counter;
+  Print (L"ARM generic timer frequency: %u Hz%s\n", Frequency,
+         Frequency == 0 ? L" (not initialized)" : L"");
+  if ((Elapsed >= 16) && (Elapsed <= 250) && (Ticks <= MAX_UINT32)) {
+    UINT64 Estimate = DivU64x32 (MultU64x32 (Ticks, 1000), Elapsed);
+    Print (L"ARM counter: %s / measured ~%Lu Hz\n",
+           Ticks != 0 ? L"advancing" : L"stationary", Estimate);
+  } else {
+    Print (L"ARM counter: %s / SYSCNT reference unavailable\n",
+           Ticks != 0 ? L"advancing" : L"no observed change");
+  }
+}
 
 STATIC
 VOID
@@ -47,20 +82,7 @@ ShowAcpi (
   }
   Print (L"ACPI: FADT %s, MADT %s, GTDT %s\n",
          Fadt ? L"yes" : L"no", Madt ? L"yes" : L"no", Gtdt ? L"yes" : L"no");
-  if (ArmIsArchTimerImplemented () == 0) {
-    Print (L"ARM generic timer: not reported by the CPU.\n");
-  } else {
-    UINT32 Frequency = ArmReadCntFrq ();
-    Print (L"ARM generic timer frequency: %u Hz%s\n", Frequency,
-           Frequency == 0 ? L" (not initialized)" : L"");
-    if (Frequency != 0) {
-      UINT64 Start = ArmReadCntPct ();
-      UINTN Index;
-      for (Index = 0; Index < 4096 && ArmReadCntPct () == Start; Index++) {
-      }
-      Print (L"ARM generic counter: %s\n", Index == 4096 ? L"stationary" : L"advancing");
-    }
-  }
+  ShowCounter ();
 }
 
 STATIC
