@@ -6,6 +6,7 @@
 **/
 
 #include <Uefi.h>
+#include <PiDxe.h>
 #include <Library/BaseLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
@@ -15,7 +16,9 @@
 #include <Protocol/AcpiSystemDescriptionTable.h>
 #include <IndustryStandard/Acpi50.h>
 
-VOID TraceWindows (IN EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop);
+#include "DiagMenu.h"
+#include <Library/HobLib.h>
+#include <Guid/GoyaveFramebufferHandoff.h>
 
 STATIC
 VOID
@@ -178,6 +181,43 @@ ShowStorage (
   FreePool (Handles);
 }
 
+STATIC
+VOID
+ShowDisplay (
+  IN EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop OPTIONAL
+  )
+{
+  CONST CHAR16 *Format = L"other";
+  if ((Gop == NULL) || (Gop->Mode == NULL) || (Gop->Mode->Info == NULL)) {
+    Print (L"Console graphics unavailable\n");
+    return;
+  }
+  if (Gop->Mode->Info->PixelFormat == PixelBlueGreenRedReserved8BitPerColor) {
+    Format = L"32-bit BGR";
+  } else if ((Gop->Mode->Info->PixelFormat == PixelBitMask) &&
+             (Gop->Mode->Info->PixelInformation.RedMask == 0xf800) &&
+             (Gop->Mode->Info->PixelInformation.GreenMask == 0x07e0) &&
+             (Gop->Mode->Info->PixelInformation.BlueMask == 0x001f)) {
+    Format = L"RGB565";
+  }
+  Print (L"Display: %u x %u, %s (framebuffer 0x%Lx)\n",
+         Gop->Mode->Info->HorizontalResolution, Gop->Mode->Info->VerticalResolution,
+         Format, Gop->Mode->FrameBufferBase);
+  EFI_HOB_GUID_TYPE *Hob = GetFirstGuidHob (&gGoyaveFramebufferHandoffGuid);
+  if ((Hob != NULL) && (GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (GOYAVE_FRAMEBUFFER_HANDOFF))) {
+    CONST GOYAVE_FRAMEBUFFER_HANDOFF *Display = GET_GUID_HOB_DATA (Hob);
+    static CONST CHAR16 *CONST Results[] = {
+      L"not requested", L"configuration failed", L"display pipeline not ready",
+      L"stock framebuffer address differs", L"stock geometry differs",
+      L"stock layer format differs", L"switch timed out", L"active",
+      L"rollback failed"
+    };
+    if (Display->BgrxResult < ARRAY_SIZE (Results)) {
+      Print (L"32-bit scanout: %s\n", Results[Display->BgrxResult]);
+    }
+  }
+}
+
 EFI_STATUS
 EFIAPI
 GoyaveDiagnosticsMain (
@@ -185,68 +225,38 @@ GoyaveDiagnosticsMain (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop = NULL;
-  EFI_INPUT_KEY                 Key;
-  EFI_STATUS                    Status;
-  UINTN                         Index;
+  EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop = NULL;
+  static CONST CHAR16 *CONST Items[] = {
+    L"Display colors       Red / green / blue / white",
+    L"Device status        Graphics / ACPI / timer / storage",
+    L"Trace WinPE loader   Find bootmgr.efi or bootarm.efi",
+    L"Back to UEFI setup"
+  };
 
   if ((SystemTable->ConOut == NULL) || (SystemTable->ConIn == NULL)) {
     return EFI_UNSUPPORTED;
   }
-
-  Print (L"Goyave Diagnostics (SC8830)\n\n");
-  Print (L"Firmware: %s\n", SystemTable->FirmwareVendor);
-  if (!EFI_ERROR (gBS->HandleProtocol (
-                        SystemTable->ConsoleOutHandle,
-                        &gEfiGraphicsOutputProtocolGuid, (VOID **)&Gop
-                        )) &&
-      (Gop->Mode != NULL) && (Gop->Mode->Info != NULL))
-  {
-    CONST CHAR16 *Format = L"other";
-    if (Gop->Mode->Info->PixelFormat == PixelBlueGreenRedReserved8BitPerColor) {
-      Format = L"32-bit BGR";
-    } else if ((Gop->Mode->Info->PixelFormat == PixelBitMask) &&
-               (Gop->Mode->Info->PixelInformation.RedMask == 0xf800) &&
-               (Gop->Mode->Info->PixelInformation.GreenMask == 0x07e0) &&
-               (Gop->Mode->Info->PixelInformation.BlueMask == 0x001f)) {
-      Format = L"RGB565";
-    }
-    Print (L"Display: %u x %u, %s (framebuffer 0x%Lx)\n",
-           Gop->Mode->Info->HorizontalResolution, Gop->Mode->Info->VerticalResolution,
-           Format, Gop->Mode->FrameBufferBase);
-  } else {
-    Print (L"Console graphics unavailable\n");
-  }
-
-  ShowTimerIrq ();
-  ShowStorage ();
-  ShowAcpi ();
-  Print (L"\nVolume Up: color bars (red, green, blue, white).\n");
-  Print (L"Volume Down: trace Windows boot. Home/Enter or Escape: exit.\n");
+  gBS->HandleProtocol (SystemTable->ConsoleOutHandle, &gEfiGraphicsOutputProtocolGuid, (VOID **)&Gop);
   for ( ; ; ) {
-    Status = gBS->WaitForEvent (1, &SystemTable->ConIn->WaitForKey, &Index);
-    if (EFI_ERROR (Status)) {
-      return Status;
-    }
-
-    Status = SystemTable->ConIn->ReadKeyStroke (SystemTable->ConIn, &Key);
-    if (Status == EFI_NOT_READY) {
-      continue;
-    }
-
-    if (EFI_ERROR (Status)) {
-      return Status;
-    }
-
-    if ((Key.UnicodeChar == CHAR_CARRIAGE_RETURN) || (Key.ScanCode == SCAN_ESC)) {
-      return EFI_SUCCESS;
-    }
-
-    if (Key.ScanCode == SCAN_UP) {
-      TestColors (SystemTable, Gop);
-      Print (L"Volume Up: color bars. Volume Down: trace Windows. Home: exit.\n");
-    } else if (Key.ScanCode == SCAN_DOWN) {
-      TraceWindows (Gop);
+    UINTN Choice = ChooseDiagnostic (Gop, L"Goyave Diagnostics", L"Select a test to run.", Items, ARRAY_SIZE (Items));
+    SystemTable->ConOut->ClearScreen (SystemTable->ConOut);
+    switch (Choice) {
+      case 0:
+        TestColors (SystemTable, Gop);
+        break;
+      case 1:
+        ShowDisplay (Gop);
+        ShowAcpi ();
+        ShowTimerIrq ();
+        ShowStorage ();
+        Print (L"\nTap or press a key to return.\n");
+        WaitDiagnosticInput ();
+        break;
+      case 2:
+        TraceWindows (Gop);
+        break;
+      default:
+        return EFI_SUCCESS;
     }
   }
 }

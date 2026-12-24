@@ -42,7 +42,7 @@ CEntryPoint (
                             (VOID *)(PoolBase + PoolSize));
   PrePeiSetHobList (HobList);
   BuildStackHob (StackBase, StackSize);
-  GOYAVE_FRAMEBUFFER_HANDOFF Display = { FALSE, FALSE };
+  GOYAVE_FRAMEBUFFER_HANDOFF Display = { 0 };
   BuildGuidDataHob (&gGoyaveFramebufferHandoffGuid, &Display, sizeof (Display));
 
   DEBUG ((DEBUG_INFO, "PrePi: configuring MMU\n"));

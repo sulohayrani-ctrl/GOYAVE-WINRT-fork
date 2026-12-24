@@ -80,9 +80,17 @@ Set `DXE_QUIET=TRUE` to show warnings and errors during early DXE without the pe
 
 Setup now opens first. Choose **Boot Manager**. Move with Volume +/− and select with Home or a short Power press and release. If the touch panel was initialized, swipe up/down to move, tap to select the focused item or swipe left for Esc. Choose **Continue** on the main screen for normal boot.
 
-**Display and WinPE tests:** Reboot into setup, choose **Boot Manager → Goyave Diagnostics** with Volume Up/Down and Home, then press **Volume Up** for the color test. The bars should read red, green, blue, white from left to right. Any key returns to Diagnostics. Before launching the test, note the active framebuffer format and ACPI table list.
+<!-- coderabbit-ai-generated:v1 -->
 
-Press **Volume Down** from Diagnostics for a one-time trace of the registered Windows Boot Manager at the standard Microsoft EFI path. A small green and magenta block at the lower left confirms that the loader reached the firmware's successful ExitBootServices notification. This trace intentionally writes the mark during loader handoff for diagnosis. The regular Boot Manager entry adds no such mark. Record a video of the transition; Windows can clear the mark or turn off scanout, so a missing mark is inconclusive. If the EFI image returns instead, the trace prints its EFI status. EDK2 cannot print Windows kernel logs after boot services end.
+<!-- coderabbit-ai-generated-section:v1:7855359bd56fc13eaa34658da059b9ef4e6525e4a1e3ccd270b1f8b2463438d2 -->
+
+**Display and WinPE tests:** Reboot to setup and choose **Boot Manager → Goyave Diagnostics** with Volume Up/Down and Home. In Diagnostics, tap an item or use the same buttons.
+
+- **Display colors** shows red, green, blue and white from left to right. Tap or press a key to go back.
+- **Device status** shows the active framebuffer, why a 32-bit switch fell back, and the ACPI, timer and storage status. The MELFAS DT describes a 24-bit panel bus; that is separate from the framebuffer format.
+- **Trace WinPE loader** searches readable firmware filesystems for root, `\Boot` and standard EFI paths for `bootmgr.efi` and `bootarm.efi`, and the standard `bootmgfw.efi` path. Pick your file and volume; no saved boot entry is needed. The test distinguishes an EFI load failure from a return after launch. A green and magenta mark at the lower left confirms the loader reached the successful ExitBootServices notification. Only this explicit trace writes the mark. Windows may clear it or stop scanout, so a missing mark is inconclusive. Firmware cannot print Windows kernel logs after handoff.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

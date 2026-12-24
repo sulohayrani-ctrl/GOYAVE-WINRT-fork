@@ -92,6 +92,10 @@ def main():
         assert (dram_base, dram_size) == (0x80000000, 0x40000000)
         touch = "/i2c@f536c000/mms_ts@48"
         assert prop(touch, "reg") == ["48"]
+        panel = "/panel/gen-panel/gen-panel-vx5b3d-WSVGA-video"
+        assert [int(prop(panel, name)[0], 16) for name in (
+            "gen-panel-xres", "gen-panel-yres", "gen-panel-bus-width",
+        )] == [1024, 600, 24]
         assert [int(n, 16) for n in prop(touch, "gpios")[1:]] == [82, 0]
         assert [int(n, 16) for n in prop("/interrupt-controller@12001000", "reg")] == [
             0x12001000, 0x1000, 0x12002000, 0x1000,

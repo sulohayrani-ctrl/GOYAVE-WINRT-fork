@@ -13,6 +13,7 @@
 #define OSD_BASE_ADDR       (DISPC_BASE + 0x44)
 #define OSD_SIZE            (DISPC_BASE + 0x48)
 #define OSD_PITCH           (DISPC_BASE + 0x4c)
+#define OSD_ALPHA           (DISPC_BASE + 0x54)
 #define DPI_CTRL            (DISPC_BASE + 0x80)
 #define SHADOW_OSD_CTRL     (DISPC_BASE + 0xe0)
 #define SHADOW_OSD_BASE     (DISPC_BASE + 0xe4)
@@ -68,28 +69,44 @@ DispcEnableBgrx (
   Dpi = MmioRead32 (DPI_CTRL);
   if ((Ctrl == MAX_UINT32) || (Dpi == MAX_UINT32) ||
       ((Ctrl & (DISPC_REFRESH | DISPC_IF_MASK)) != DISPC_REFRESH) ||
-      ((Dpi & BIT4) != 0) ||  // The running pipeline must latch changes at vsync.
-      (MmioRead32 (OSD_BASE_ADDR) != StockBase) ||
-      (MmioRead32 (SHADOW_OSD_BASE) != StockBase) ||
-      (MmioRead32 (OSD_SIZE) != ((Height << 16) | Width)) ||
-      (MmioRead32 (OSD_PITCH) != Width)) {
+      ((Dpi & BIT4) != 0)) { // The running pipeline must latch changes at vsync.
+    Stock->Result = GoyaveBgrxPipeline;
+    return EFI_UNSUPPORTED;
+  }
+  if ((MmioRead32 (OSD_BASE_ADDR) != StockBase) || (MmioRead32 (SHADOW_OSD_BASE) != StockBase)) {
+    Stock->Result = GoyaveBgrxAddress;
+    return EFI_UNSUPPORTED;
+  }
+  if ((MmioRead32 (OSD_SIZE) != ((Height << 16) | Width)) || (MmioRead32 (OSD_PITCH) != Width)) {
+    Stock->Result = GoyaveBgrxGeometry;
     return EFI_UNSUPPORTED;
   }
 
   Stock->LayerControl = MmioRead32 (OSD_CTRL);
-  if ((Stock->LayerControl & (OSD_FORMAT_MASK | OSD_ENABLE | OSD_BLOCK_ALPHA)) !=
-      (OSD_RGB565 | OSD_ENABLE | OSD_BLOCK_ALPHA)) {
+  if ((Stock->LayerControl & (OSD_FORMAT_MASK | OSD_ENABLE)) != (OSD_RGB565 | OSD_ENABLE)) {
+    Stock->Result = GoyaveBgrxLayer;
     return EFI_UNSUPPORTED;
   }
   Stock->DisplayControl = Ctrl;
+  Stock->LayerAlpha = MmioRead32 (OSD_ALPHA);
   // Match the vendor 32-bit scanout expansion setting.
   MmioWrite32 (DISPC_CTRL, Ctrl & ~(BIT16 | BIT17));
   // Vendor ABGR scanout uses A,B,G,R byte order with R/B swap set.
   // Reverse the four bytes and cancel that swap for B,G,R,reserved.
-  if (ApplyMode ((Stock->LayerControl & ~OSD_MODE_MASK) | OSD_ABGR8888 | OSD_REVERSE_BYTES, BgrxBase)) {
+  // Windows owns the reserved byte. Set opaque block alpha explicitly
+  // instead of interpreting that byte as per-pixel opacity.
+  MmioWrite32 (OSD_ALPHA, 0xff);
+  if (ApplyMode ((Stock->LayerControl & ~OSD_MODE_MASK) | OSD_ABGR8888 |
+                 OSD_REVERSE_BYTES | OSD_BLOCK_ALPHA, BgrxBase)) {
+    Stock->Result = GoyaveBgrxActive;
     return EFI_SUCCESS;
   }
-  return DispcRestoreRgb565 (StockBase, Stock) ? EFI_TIMEOUT : EFI_DEVICE_ERROR;
+  if (DispcRestoreRgb565 (StockBase, Stock)) {
+    Stock->Result = GoyaveBgrxTimeout;
+    return EFI_TIMEOUT;
+  }
+  Stock->Result = GoyaveBgrxRestoreFailed;
+  return EFI_DEVICE_ERROR;
 }
 
 BOOLEAN
@@ -99,5 +116,6 @@ DispcRestoreRgb565 (
   )
 {
   MmioWrite32 (DISPC_CTRL, Stock->DisplayControl);
+  MmioWrite32 (OSD_ALPHA, Stock->LayerAlpha);
   return ApplyMode (Stock->LayerControl, StockBase);
 }

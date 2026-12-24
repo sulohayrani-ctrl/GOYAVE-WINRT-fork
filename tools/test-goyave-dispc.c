@@ -48,6 +48,7 @@ static void StartStock (void) {
   Registers[0x44 / 4] = STOCK;
   Registers[0x48 / 4] = (600U << 16) | 1024;
   Registers[0x4c / 4] = 1024;
+  Registers[0x54 / 4] = 0x77;
   Registers[0x80 / 4] = 0;
   Registers[0xe0 / 4] = 0x255;
   Registers[0xe4 / 4] = STOCK;
@@ -60,18 +61,22 @@ int main (void) {
   StartStock ();
   Registers[0x4c / 4] = 800;
   assert (DispcEnableBgrx (STOCK, BGRX, 1024, 600, &Previous) == EFI_UNSUPPORTED);
-  assert (Writes == 0);
+  assert (Writes == 0 && Previous.Result == GoyaveBgrxGeometry);
 
   StartStock ();
+  Registers[0x40 / 4] &= ~BIT2; // Bootloader chose per-pixel alpha.
   assert (DispcEnableBgrx (STOCK, BGRX, 1024, 600, &Previous) == EFI_SUCCESS);
+  assert (Previous.Result == GoyaveBgrxActive && Registers[0x54 / 4] == 0xff);
   assert (Registers[0xe4 / 4] == BGRX && Registers[0xe0 / 4] == 0x135);
   assert (Registers[0] == (BIT4 | BIT0));
   assert (DispcRestoreRgb565 (STOCK, &Previous));
-  assert (Registers[0xe4 / 4] == STOCK && Registers[0xe0 / 4] == 0x255);
+  assert (Registers[0xe4 / 4] == STOCK && Registers[0xe0 / 4] == 0x251);
+  assert (Registers[0x54 / 4] == 0x77);
 
   StartStock ();
   RejectBgrx = TRUE;
   assert (DispcEnableBgrx (STOCK, BGRX, 1024, 600, &Previous) == EFI_TIMEOUT);
+  assert (Previous.Result == GoyaveBgrxTimeout && Registers[0x54 / 4] == 0x77);
   assert (Delays == 500 && Registers[0x44 / 4] == STOCK && Registers[0xe4 / 4] == STOCK);
   assert (Registers[0] == (BIT16 | BIT4 | BIT0));
   return 0;

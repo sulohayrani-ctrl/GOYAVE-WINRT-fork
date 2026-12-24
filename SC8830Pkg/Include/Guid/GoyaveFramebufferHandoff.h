@@ -2,9 +2,22 @@
 #ifndef GOYAVE_FRAMEBUFFER_HANDOFF_H
 #define GOYAVE_FRAMEBUFFER_HANDOFF_H
 
+typedef enum {
+  GoyaveBgrxDisabled,
+  GoyaveBgrxConfigFailed,
+  GoyaveBgrxPipeline,
+  GoyaveBgrxAddress,
+  GoyaveBgrxGeometry,
+  GoyaveBgrxLayer,
+  GoyaveBgrxTimeout,
+  GoyaveBgrxActive,
+  GoyaveBgrxRestoreFailed
+} GOYAVE_BGRX_RESULT;
+
 typedef struct {
   BOOLEAN GraphicsOwnsDisplay;
   BOOLEAN Bgrx;
+  UINT8 BgrxResult;
 } GOYAVE_FRAMEBUFFER_HANDOFF;
 
 // Separate scanout inside the first DT display reservation. Preserve the

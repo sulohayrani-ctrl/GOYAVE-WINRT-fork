@@ -1,10 +1,13 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 #ifndef GOYAVE_DISPC_H
 #define GOYAVE_DISPC_H
+#include <Guid/GoyaveFramebufferHandoff.h>
 
 typedef struct {
   UINT32 DisplayControl;
   UINT32 LayerControl;
+  UINT32 LayerAlpha;
+  GOYAVE_BGRX_RESULT Result;
 } GOYAVE_DISPC_STATE;
 
 EFI_STATUS

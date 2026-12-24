@@ -13,16 +13,20 @@
 [Sources]
   GoyaveDiagnostics.c
   WindowsTrace.c
+  DiagMenu.c
+  DiagMenu.h
 
 [Packages]
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
+  SC8830Pkg/SC8830Pkg.dec
 
 [LibraryClasses]
   BaseLib
   CacheMaintenanceLib
   DevicePathLib
-  UefiBootManagerLib
+  PrintLib
+  HobLib
   MemoryAllocationLib
   UefiApplicationEntryPoint
   UefiBootServicesTableLib
@@ -32,6 +36,12 @@
   gEfiBlockIoProtocolGuid
   gEfiGraphicsOutputProtocolGuid
   gEfiAcpiSdtProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+  gEfiAbsolutePointerProtocolGuid
+  gEfiDevicePathProtocolGuid
+  gEfiSimpleTextInProtocolGuid
+  gSc8830KeypadDeviceProtocolGuid
 
 [Guids]
   gEfiEventExitBootServicesGuid
+  gGoyaveFramebufferHandoffGuid

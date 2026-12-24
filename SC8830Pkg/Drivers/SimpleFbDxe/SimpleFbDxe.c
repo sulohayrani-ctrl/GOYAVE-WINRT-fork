@@ -262,12 +262,16 @@ SimpleFbDxeInitialize (
   }
 
 #ifdef GOYAVE_EXPERIMENTAL_BGRX
+  if (Display != NULL) {
+    Display->BgrxResult = GoyaveBgrxConfigFailed;
+  }
   if ((Display != NULL) && (Base == 0x9eef4000U) && (Width == 1024) && (Height == 600) &&
       (Width * Height * 4 <= GOYAVE_DISPLAY_RESERVE_SIZE - GOYAVE_BGRX_OFFSET)) {
     Status = ConfigureDisplay (Base + GOYAVE_BGRX_OFFSET, Width, Height, TRUE);
     if (!EFI_ERROR (Status)) {
       DisplaySetMode (&mDisplay, 0);
       Status = DispcEnableBgrx (Base, Base + GOYAVE_BGRX_OFFSET, Width, Height, &Stock);
+      Display->BgrxResult = (UINT8)Stock.Result;
       if (!EFI_ERROR (Status)) {
         Bgrx = TRUE;
         Display->Bgrx = TRUE;

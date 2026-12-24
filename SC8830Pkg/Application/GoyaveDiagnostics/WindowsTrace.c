@@ -4,11 +4,13 @@
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/MemoryAllocationLib.h>
-#include <Library/UefiBootManagerLib.h>
+#include <Library/PrintLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Guid/EventGroup.h>
 #include <Protocol/GraphicsOutput.h>
+#include <Protocol/SimpleFileSystem.h>
+#include "DiagMenu.h"
 
 #define STAMP_WIDTH 32
 #define STAMP_HEIGHT 12
@@ -101,89 +103,144 @@ OnOsHandoff (
   }
 }
 
-STATIC
-BOOLEAN
-IsWindowsOption (
-  IN EFI_BOOT_MANAGER_LOAD_OPTION *Option
+#define MAX_TRACE_FILES 32
+
+STATIC CONST CHAR16 *CONST mLoaderPaths[] = {
+  L"\\bootmgr.efi",
+  L"\\bootarm.efi",
+  L"\\boot\\bootmgr.efi",
+  L"\\boot\\bootarm.efi",
+  L"\\EFI\\BOOT\\BOOTARM.EFI",
+  L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi",
+  L"\\EFI\\Microsoft\\Boot\\bootmgr.efi"
+};
+
+typedef struct {
+  EFI_HANDLE Volume;
+  CONST CHAR16 *Path;
+  CHAR16 Label[80];
+} TRACE_FILE;
+
+STATIC UINTN
+FindLoaders (
+  OUT TRACE_FILE *Files
   )
 {
-  EFI_DEVICE_PATH_PROTOCOL *Node;
-  CONST CHAR16 *Path = L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi";
-  UINTN PathBytes = StrSize (Path);
+  EFI_HANDLE *Volumes;
+  UINTN VolumeCount;
+  UINTN Found = 0;
 
-  if (((Option->Attributes & LOAD_OPTION_ACTIVE) == 0) || (Option->FilePath == NULL)) {
-    return FALSE;
+  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid,
+                                          NULL, &VolumeCount, &Volumes))) {
+    return 0;
   }
-  for (Node = Option->FilePath; !IsDevicePathEnd (Node); Node = NextDevicePathNode (Node)) {
-    if ((DevicePathType (Node) == MEDIA_DEVICE_PATH) &&
-        (DevicePathSubType (Node) == MEDIA_FILEPATH_DP) &&
-        (DevicePathNodeLength (Node) == OFFSET_OF (FILEPATH_DEVICE_PATH, PathName) + PathBytes) &&
-        IsDevicePathEnd (NextDevicePathNode (Node))) {
-      for (UINTN Offset = 0; Offset < PathBytes; Offset += sizeof (CHAR16)) {
-        UINT16 Ch = ReadUnaligned16 ((CONST UINT16 *)((CONST UINT8 *)Node +
-                                    OFFSET_OF (FILEPATH_DEVICE_PATH, PathName) + Offset));
-        UINT16 Match = Path[Offset / sizeof (CHAR16)];
-        if (Ch >= L'a' && Ch <= L'z') {
-          Ch -= L'a' - L'A';
-        }
-        if (Match >= L'a' && Match <= L'z') {
-          Match -= L'a' - L'A';
-        }
-        if (Ch != Match) {
-          return FALSE;
-        }
-      }
-      return TRUE;
+  for (UINTN Index = 0; Index < VolumeCount && Found < MAX_TRACE_FILES; Index++) {
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs;
+    EFI_FILE_PROTOCOL *Root;
+    if (EFI_ERROR (gBS->HandleProtocol (Volumes[Index], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) ||
+        EFI_ERROR (Fs->OpenVolume (Fs, &Root))) {
+      continue;
     }
+    for (UINTN Candidate = 0; Candidate < ARRAY_SIZE (mLoaderPaths) && Found < MAX_TRACE_FILES; Candidate++) {
+      EFI_FILE_PROTOCOL *File;
+      if (EFI_ERROR (Root->Open (Root, &File, (CHAR16 *)mLoaderPaths[Candidate], EFI_FILE_MODE_READ, 0))) {
+        continue;
+      }
+      File->Close (File);
+      Files[Found].Volume = Volumes[Index];
+      Files[Found].Path = mLoaderPaths[Candidate];
+      UnicodeSPrint (Files[Found].Label, sizeof (Files[Found].Label), L"Volume %u: %s",
+                     Index + 1, Files[Found].Path);
+      Found++;
+    }
+    Root->Close (Root);
   }
-  return FALSE;
+  FreePool (Volumes);
+  return Found;
 }
 
 VOID
 TraceWindows (
-  IN EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop
+  IN EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop OPTIONAL
   )
 {
-  EFI_BOOT_MANAGER_LOAD_OPTION *Options;
-  EFI_BOOT_MANAGER_LOAD_OPTION *Windows = NULL;
+  TRACE_FILE *Files;
+  CONST CHAR16 *Labels[MAX_TRACE_FILES + 1];
   UINTN Count;
+  UINTN Selected;
+  EFI_DEVICE_PATH_PROTOCOL *DevicePath;
+  EFI_HANDLE Image;
   TRACE_STAMP Stamp;
-  EFI_EVENT Event;
+  EFI_EVENT Event = NULL;
   EFI_STATUS Status;
+  CHAR16 *ExitData = NULL;
+  UINTN ExitDataSize = 0;
 
-  Options = EfiBootManagerGetLoadOptions (&Count, LoadOptionTypeBoot);
+  Files = AllocatePool (MAX_TRACE_FILES * sizeof (*Files));
+  if (Files == NULL) {
+    Print (L"Not enough memory to list EFI loaders. Press a key to return.\n");
+    WaitDiagnosticInput ();
+    return;
+  }
+  Count = FindLoaders (Files);
+  if (Count == 0) {
+    FreePool (Files);
+    Print (L"No bootmgr.efi or bootarm.efi found on readable volumes.\n");
+    Print (L"Check the FAT volume in UEFI Shell with map -r. Press a key to return.\n");
+    WaitDiagnosticInput ();
+    return;
+  }
   for (UINTN Index = 0; Index < Count; Index++) {
-    if (IsWindowsOption (&Options[Index])) {
-      if (Windows != NULL) {
-        Print (L"More than one Windows loader. Trace requires one active bootmgfw.efi option.\n");
-        goto Done;
-      }
-      Windows = &Options[Index];
+    Labels[Index] = Files[Index].Label;
+  }
+  Labels[Count] = L"Back";
+  Selected = ChooseDiagnostic (Gop, L"Trace an EFI loader", L"Pick the file you use to start WinPE.",
+                               Labels, Count + 1);
+  gST->ConOut->ClearScreen (gST->ConOut);
+  if (Selected >= Count) {
+    FreePool (Files);
+    return;
+  }
+
+  Print (L"Selected %s\n", Files[Selected].Label);
+  DevicePath = FileDevicePath (Files[Selected].Volume, Files[Selected].Path);
+  FreePool (Files);
+  if (DevicePath == NULL) {
+    Print (L"Cannot construct the loader device path. Press a key to return.\n");
+    WaitDiagnosticInput ();
+    return;
+  }
+  // Use the selected filesystem's device path so the loader can find
+  // files on the same volume, just as when it is run from the shell.
+  Image = NULL;
+  Status = gBS->LoadImage (FALSE, gImageHandle, DevicePath, NULL, 0, &Image);
+  FreePool (DevicePath);
+  if (EFI_ERROR (Status)) {
+    Print (L"LoadImage failed: %r (0x%08x).\n", Status, (UINT32)Status);
+    if ((Status == EFI_SECURITY_VIOLATION) && (Image != NULL)) {
+      gBS->UnloadImage (Image);
+    }
+    WaitDiagnosticInput ();
+    return;
+  }
+
+  if (GetStamp (Gop, &Stamp)) {
+    Status = gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_NOTIFY, OnOsHandoff,
+                                &Stamp, &gEfiEventExitBootServicesGuid, &Event);
+    if (EFI_ERROR (Status)) {
+      Event = NULL;
     }
   }
-  if (Windows == NULL) {
-    Print (L"No active Windows Boot Manager option at the standard Microsoft path.\n");
-    goto Done;
+  Print (Event != NULL ? L"Loader accepted. Watch for green and magenta at bottom left.\n" :
+                         L"Loader accepted. Handoff marker unavailable in this mode.\n");
+  Status = gBS->StartImage (Image, &ExitDataSize, &ExitData);
+  if (Event != NULL) {
+    gBS->CloseEvent (Event);
   }
-  if (!GetStamp (Gop, &Stamp)) {
-    Print (L"Trace needs an active RGB565 or 32-bit BGR framebuffer.\n");
-    goto Done;
+  Print (L"StartImage returned: %r (0x%08x).\n", Status, (UINT32)Status);
+  if (ExitData != NULL) {
+    FreePool (ExitData);
   }
-
-  Status = gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_NOTIFY, OnOsHandoff,
-                              &Stamp, &gEfiEventExitBootServicesGuid, &Event);
-  if (EFI_ERROR (Status)) {
-    Print (L"Cannot arm handoff marker: %r\n", Status);
-    goto Done;
-  }
-  Print (L"Tracing %s. Watch for green/magenta at bottom left.\n", Windows->Description);
-  EfiBootManagerBoot (Windows);
-  gBS->CloseEvent (Event);
-  Print (L"Windows boot option returned: %r (0x%08x).\n", Windows->Status, (UINT32)Windows->Status);
-  if (Windows->ExitData != NULL) {
-    FreePool (Windows->ExitData);
-  }
-
-Done:
-  EfiBootManagerFreeLoadOptions (Options, Count);
+  Print (L"Press a key to return.\n");
+  WaitDiagnosticInput ();
 }
