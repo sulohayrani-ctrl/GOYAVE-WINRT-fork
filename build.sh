@@ -53,7 +53,7 @@ set -- # edksetup.sh reads the caller's positional arguments.
 source ./edksetup.sh
 cd "$WORKSPACE"
 build_flags=()
-for flag in SM_T116 EXPERIMENTAL_ACPI SPRD_EVENT_TIMER GOYAVE_TOUCH; do
+for flag in SM_T116 EXPERIMENTAL_ACPI SPRD_EVENT_TIMER GOYAVE_TOUCH DXE_QUIET; do
   case ${!flag:-FALSE} in
     TRUE) build_flags+=(-D "$flag=TRUE") ;;
     FALSE) ;;

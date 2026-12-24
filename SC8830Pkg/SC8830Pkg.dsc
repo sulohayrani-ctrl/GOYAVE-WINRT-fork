@@ -201,6 +201,11 @@
       SerialPortLib|SC8830Pkg/Library/FrameBufferSerialPortLib/FrameBufferSerialPortDxeCore.inf
       PcdLib|MdePkg/Library/BasePcdLibNull/BasePcdLibNull.inf
       NULL|MdeModulePkg/Library/DxeCrc32GuidedSectionExtractLib/DxeCrc32GuidedSectionExtractLib.inf
+!if $(DXE_QUIET) == TRUE
+    <PcdsFixedAtBuild>
+      # Keep errors and warnings (including CPU exceptions); suppress bus chatter.
+      gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x80000002
+!endif
   }
 
   #

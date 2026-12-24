@@ -50,7 +50,15 @@ SM_T116=TRUE EXPERIMENTAL_ACPI=TRUE SPRD_EVENT_TIMER=TRUE GOYAVE_TOUCH=TRUE \
   STOCK_BOOT_IMG=/path/to/sm-t116/boot.img ./build.sh
 ```
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:38e2f14cd26cacb13bbe02f9f775cf9cc6490dba8c128d9608d5f8c8725f73c8 -->
+
 The result is a raw Android `out/boot.img`. Use `tools/test-prepi.py --sm-t116` with the FD below to verify the memory handoff. Physical boot, the UI, and OS handoff are unverified. The experimental firmware drivers do not provide Windows graphics acceleration, touch, audio or storage drivers.
+
+Set `DXE_QUIET=TRUE` to show warnings and errors during early DXE without the per-driver trace. Omit the flag to get the full trace. Both builds retain PrePi logs and hand over the screen to graphics for setup.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Try EFI applications and operating systems
 

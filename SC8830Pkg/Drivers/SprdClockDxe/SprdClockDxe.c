@@ -664,13 +664,11 @@ SprdClockDxeInitialize (
 
     
 
-	Status = gBS->InstallMultipleProtocolInterfaces(
-        &SprdHandle,
-        &gSprdClockProtocolGuid,
-        NULL
-    );
-
-    ASSERT_EFI_ERROR(Status);
-
-	return EFI_SUCCESS;
+	// Advertise the clock marker protocol, which has no interface data.
+	return gBS->InstallProtocolInterface (
+	              &SprdHandle,
+	              &gSprdClockProtocolGuid,
+	              EFI_NATIVE_INTERFACE,
+	              NULL
+	              );
 }
