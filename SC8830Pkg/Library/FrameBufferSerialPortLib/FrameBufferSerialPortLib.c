@@ -10,7 +10,14 @@
 
 #include "FrameBufferSerialPortLib.h"
 
-// Only PrePi owns the raw framebuffer. Reuse one text row at a time,
+#ifdef GOYAVE_DXE_CORE_TRACE
+#include <Library/HobLib.h>
+extern VOID *gHobList;
+STATIC BOOLEAN mTraceStarted;
+STATIC BOOLEAN mGraphicsOwnsDisplay;
+#endif
+
+// PrePi and DXE Core share the framebuffer until GOP installs. Reuse one text row at a time,
 // avoiding an entire screen copy for every newline after the first page.
 #define STRIDE FixedPcdGet32 (PcdMipiFrameBufferWidth)
 #define HEIGHT FixedPcdGet32 (PcdMipiFrameBufferHeight)
@@ -45,6 +52,24 @@ WriteText (IN UINT8 *Buffer, IN UINTN Count, IN UINT16 Color)
   UINT16 *Dirty = NULL;
 
   ArmDisableInterrupts ();
+#ifdef GOYAVE_DXE_CORE_TRACE
+  // Core publishes gHobList after relocating the HOBs. Never save its address.
+  if (!mGraphicsOwnsDisplay && (gHobList != NULL)) {
+    EFI_HOB_GUID_TYPE *Hob = GetNextGuidHob (&gGoyaveFramebufferHandoffGuid, gHobList);
+    mGraphicsOwnsDisplay = Hob == NULL || GET_GUID_HOB_DATA_SIZE (Hob) < sizeof (BOOLEAN) ||
+                           *(CONST BOOLEAN *)GET_GUID_HOB_DATA (Hob);
+  }
+  if (mGraphicsOwnsDisplay) {
+    if (Interrupts) {
+      ArmEnableInterrupts ();
+    }
+    return Count;
+  }
+  if (!mTraceStarted && (Count != 0)) {
+    ResetFb ();
+    mTraceStarted = TRUE;
+  }
+#endif
   for (UINTN Index = 0; Index < Count; Index++) {
     UINT8 Ch = Buffer[Index];
     if (Ch == '\r') {

@@ -41,6 +41,8 @@ CEntryPoint (
                             (VOID *)(PoolBase + PoolSize));
   PrePeiSetHobList (HobList);
   BuildStackHob (StackBase, StackSize);
+  BOOLEAN GraphicsOwnsDisplay = FALSE;
+  BuildGuidDataHob (&gGoyaveFramebufferHandoffGuid, &GraphicsOwnsDisplay, sizeof (GraphicsOwnsDisplay));
 
   DEBUG ((DEBUG_INFO, "PrePi: configuring MMU\n"));
   Status = MemoryPeim ();

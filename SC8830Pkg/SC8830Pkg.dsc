@@ -90,7 +90,7 @@
   PlatformPeiLib|SC8830Pkg/Library/PlatformPeiLib/PlatformPeiLib.inf
 
 [LibraryClasses.common.SEC]
-  # Only PrePi may log directly to scanout. DXE uses the graphics console.
+  # PrePi logs directly to the framebuffer before DXE starts.
   SerialPortLib|SC8830Pkg/Library/FrameBufferSerialPortLib/FrameBufferSerialPortLib.inf
   PrePiLib|EmbeddedPkg/Library/PrePiLib/PrePiLib.inf
   ExtractGuidedSectionLib|EmbeddedPkg/Library/PrePiExtractGuidedSectionLib/PrePiExtractGuidedSectionLib.inf
@@ -198,6 +198,7 @@
   #
   MdeModulePkg/Core/Dxe/DxeMain.inf {
     <LibraryClasses>
+      SerialPortLib|SC8830Pkg/Library/FrameBufferSerialPortLib/FrameBufferSerialPortDxeCore.inf
       PcdLib|MdePkg/Library/BasePcdLibNull/BasePcdLibNull.inf
       NULL|MdeModulePkg/Library/DxeCrc32GuidedSectionExtractLib/DxeCrc32GuidedSectionExtractLib.inf
   }

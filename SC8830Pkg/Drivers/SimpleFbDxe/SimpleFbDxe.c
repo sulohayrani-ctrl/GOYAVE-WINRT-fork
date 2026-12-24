@@ -12,6 +12,7 @@
 #include <Library/BaseLib.h>
 #include "Library/FrameBufferBltLib.h"
 #include <Library/CacheMaintenanceLib.h>
+#include <Library/HobLib.h>
 
 #define FB_BITS_PER_PIXEL  16
 #define FB_BYTES_PER_PIXEL (FB_BITS_PER_PIXEL / 8)
@@ -286,7 +287,7 @@ SimpleFbDxeInitialize
     if (RETURN_ERROR (Status)) {
         return (mFrameBufferBltLibConfigure == NULL) ? EFI_OUT_OF_RESOURCES : Status;
     }
-    DisplaySetMode (&mDisplay, 0);
+    // Leave the boot trace visible until the graphics console sets its mode.
  
     /* Register handle */
     Status = gBS->InstallMultipleProtocolInterfaces(
@@ -297,8 +298,12 @@ SimpleFbDxeInitialize
         &mDisplay,
         NULL);
 
-    ASSERT_EFI_ERROR (Status);
-
+    if (!EFI_ERROR (Status)) {
+        EFI_HOB_GUID_TYPE *Hob = GetFirstGuidHob (&gGoyaveFramebufferHandoffGuid);
+        if (Hob != NULL && GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (BOOLEAN)) {
+            *(BOOLEAN *)GET_GUID_HOB_DATA (Hob) = TRUE;
+        }
+    }
     return Status;
 
 }

@@ -59,6 +59,7 @@
   gArmMpCoreInfoPpiGuid
 
 [Guids]
+  gGoyaveFramebufferHandoffGuid
   gArmMpCoreInfoGuid
   gEfiFirmwarePerformanceGuid
 

@@ -32,6 +32,7 @@
   PcdLib
   FrameBufferBltLib
   CacheMaintenanceLib
+  HobLib
 
 [Protocols]
   gEfiGraphicsOutputProtocolGuid ## PRODUCES
@@ -44,6 +45,7 @@
   gSC8830PkgTokenSpaceGuid.PcdMipiFrameBufferPixelBpp
 
 [Guids]
+  gGoyaveFramebufferHandoffGuid
   gEfiMdeModulePkgTokenSpaceGuid
 
 [Pcd]
